@@ -19,20 +19,26 @@ export const SOUND_NAME: Record<Part, string> = {
   fail: 'ตุ๊บ (Basso)',
 }
 
-export type Settings = { enabled: boolean; parts: Record<Part, boolean> }
+/** enabled = สวิตช์ใหญ่ของเสียง · bar = แถบ usage ที่แถบล่าง (แยกจากเสียง) */
+export type Settings = { enabled: boolean; parts: Record<Part, boolean>; bar: boolean }
 
 export const DEFAULTS: Settings = {
   enabled: true,
   parts: { done: true, ask: true, perm: true, fail: true },
+  bar: true,
 }
 
 /** อ่านค่าที่เก็บไว้ (อาจมาจากเวอร์ชันเก่าหรือเสีย) ให้เป็นค่าตั้งที่ใช้ได้เสมอ */
 export function settingsOf(raw: unknown): Settings {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; parts?: unknown }
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; parts?: unknown; bar?: unknown }
   const p = (r.parts && typeof r.parts === 'object' ? r.parts : {}) as Record<string, unknown>
   const parts = { ...DEFAULTS.parts }
   for (const k of PARTS) if (typeof p[k] === 'boolean') parts[k] = p[k] as boolean
-  return { enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULTS.enabled, parts }
+  return {
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULTS.enabled,
+    parts,
+    bar: typeof r.bar === 'boolean' ? r.bar : DEFAULTS.bar,
+  }
 }
 
 export const isOn = (s: Settings, part: Part): boolean => s.enabled && s.parts[part]
@@ -46,6 +52,7 @@ const ALIAS: Record<string, Part> = {
   perm: 'perm', permission: 'perm', allow: 'perm', อนุญาต: 'perm', ขออนุญาต: 'perm',
   fail: 'fail', error: 'fail', ล้มเหลว: 'fail', พัง: 'fail', ผิดพลาด: 'fail',
 }
+const BAR_WORDS = new Set(['bar', 'usage', 'limit', 'แถบ', 'โควตา', 'ยูสเสจ'])
 const ON = new Set(['on', 'เปิด', '1', 'true', 'yes'])
 const OFF = new Set(['off', 'ปิด', '0', 'false', 'no'])
 
@@ -56,6 +63,7 @@ export type Command =
   | { kind: 'status' }
   | { kind: 'help' }
   | { kind: 'part'; part: Part; value?: boolean }
+  | { kind: 'bar'; value?: boolean }
   | { kind: 'unknown'; word: string }
 
 export function parseCommand(args: string): Command {
@@ -67,6 +75,11 @@ export function parseCommand(args: string): Command {
   if (a === 'test' || a === 'ทดสอบ' || a === 'ลอง' || a === 'ฟัง') return { kind: 'test' }
   if (a === 'status' || a === 'สถานะ' || a === 'list') return { kind: 'status' }
   if (a === 'help' || a === 'ช่วย' || a === 'วิธีใช้' || a === '?') return { kind: 'help' }
+  if (BAR_WORDS.has(a)) {
+    if (b !== undefined && ON.has(b)) return { kind: 'bar', value: true }
+    if (b !== undefined && OFF.has(b)) return { kind: 'bar', value: false }
+    return { kind: 'bar' }
+  }
   const part = ALIAS[a]
   if (!part) return { kind: 'unknown', word: a }
   if (b !== undefined && ON.has(b)) return { kind: 'part', part, value: true }
@@ -81,15 +94,17 @@ export function apply(s: Settings, c: Command): Settings {
   if (c.kind === 'part') {
     const value = c.value ?? !s.parts[c.part]
     // เปิดจังหวะใดจังหวะหนึ่ง = ตั้งใจอยากได้ยิน จึงเปิดสวิตช์ใหญ่ให้ด้วย
-    return { enabled: value ? true : s.enabled, parts: { ...s.parts, [c.part]: value } }
+    return { ...s, enabled: value ? true : s.enabled, parts: { ...s.parts, [c.part]: value } }
   }
+  if (c.kind === 'bar') return { ...s, bar: c.value ?? !s.bar }
   return s
 }
 
 export function statusText(s: Settings): string {
   const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /notify เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
-  return [head, ...rows].join('\n')
+  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5 ชม. · สัปดาห์) — /notify bar เปิด-ปิด`
+  return [head, ...rows, bar].join('\n')
 }
 
 export const HELP = [
@@ -99,6 +114,7 @@ export const HELP = [
   '  /notify status       ดูว่าจังหวะไหนเปิดอยู่',
   '  /notify <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /notify fail off · /notify done on',
   `  จังหวะ: ${PARTS.join(' · ')}`,
+  '  /notify bar on|off   เปิด-ปิดแถบ usage (แชท · 5 ชม. · สัปดาห์) ที่แถบล่าง',
 ].join('\n')
 
 // ---------------------------------------------------------------------------

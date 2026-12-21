@@ -10,7 +10,10 @@
 // ไม่ใช้ afplay / ไม่เรียกโปรแกรมภายนอก: อ่านไฟล์เสียงมาตรฐานในเครื่อง
 // (Mac /System/Library/Sounds · Windows C:\Windows\Media) แล้วเล่นผ่าน $.audio.play
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
-import type { EngineInterface, Register } from 'claude-code'
+//
+// แถบ usage (v0.3.0): % ที่ใช้ไปของแชท · โควตา 5 ชม. · โควตาสัปดาห์ พร้อมเวลารีเซ็ต
+// แสดงเป็นบรรทัดสถานะที่แถบล่างของแอป (ข้าง loop-detective) · /notify bar เปิด-ปิด
+import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import {
   DEFAULTS, HELP, LABEL, MAC_DIR, SEQUENCE, SOUND_NAME, TONES, WIN_DIR,
@@ -19,6 +22,8 @@ import {
 import type { Part, Settings, Tone } from './logic.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
+import { usageLine } from './usage.ts'
+import type { UsageInput } from './usage.ts'
 
 // ความจำของ session นี้ (เริ่มใหม่ทุก session.start และหลัง reload)
 let settings: Settings = DEFAULTS
@@ -30,6 +35,35 @@ type Ready = { clips: Clip[]; ms: number[]; paths: string[] }
 const clips = new Map<string, Promise<Ready>>()
 
 const quiet = (): undefined => undefined
+
+// ---------------------------------------------------------------------------
+// แถบ usage ที่แถบล่าง
+
+let usage: UsageInput | undefined
+let ticker: Timer | undefined
+
+/** วาดแถบใหม่จากค่าล่าสุด · ปิดอยู่หรือยังไม่มีข้อมูล = ล้างแถบ */
+async function paintBar($: EngineInterface): Promise<void> {
+  try {
+    const text = settings.bar && usage ? usageLine(usage, await $.clock.now()) : undefined
+    $.ui.status(text)
+  } catch {
+    // แถบต้องไม่ทำให้งานของ Claude สะดุด
+  }
+}
+
+/** อ่านตัวเลขล่าสุดจากแอป (ไม่เสียโทเคน) แล้ววาด · ใช้ตอนเริ่มและทุกนาทีให้เวลารีเซ็ตเดิน */
+async function refreshBar($: EngineInterface): Promise<void> {
+  try {
+    if (settings.bar) {
+      const u = await $.session.usage()
+      usage = { contextPercent: u.context.percent, rateLimits: u.rateLimits }
+    }
+  } catch {
+    // อ่านไม่ได้ ใช้ค่าเดิม
+  }
+  await paintBar($)
+}
 
 async function loadSettings($: EngineInterface): Promise<Settings> {
   try {
@@ -156,6 +190,10 @@ export const register: Register = on => {
     mainBusyUntil = 0
     await detectPlatform($)
     await loadSettings($)
+    // แถบ usage: วาดทันที แล้วเดินเวลารีเซ็ตทุก 1 นาที
+    ticker?.cancel()
+    ticker = $.clock.every(60_000, () => void refreshBar($))
+    await refreshBar($)
     await $.command.register({
       name: 'notify',
       description: 'เสียงแจ้งเตือน: เปิด-ปิดทั้งหมด · /notify test ลองฟัง · /notify fail off ปิดทีละจังหวะ',
@@ -186,6 +224,14 @@ export const register: Register = on => {
     if (cmd.kind === 'unknown') return { text: `ไม่รู้จัก "${cmd.word}"\n${HELP}` }
     const s = apply(now, cmd)
     await saveSettings($, s)
+    if (cmd.kind === 'bar') {
+      await refreshBar($)
+      return {
+        text: s.bar
+          ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5 ชม. · สัปดาห์ พร้อมเวลารีเซ็ต)'
+          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /notify bar เพื่อเปิด',
+      }
+    }
     if (cmd.kind === 'part') {
       const isPartOn = s.parts[cmd.part]
       return { text: `${isPartOn ? '✅ เปิด' : '⬜ ปิด'}เสียง: ${LABEL[cmd.part]}${isPartOn && !now.enabled ? '\n(เปิดสวิตช์ใหญ่ให้แล้วด้วย)' : ''}` }
@@ -195,6 +241,14 @@ export const register: Register = on => {
         ? '🔔 เปิดเสียงแจ้งเตือนแล้ว · /notify status ดูรายละเอียด'
         : '🔕 ปิดเสียงแจ้งเตือนทั้งหมดแล้ว · พิมพ์ /notify อีกครั้งเพื่อเปิด',
     }
+  })
+
+  // ตัวเลข usage ขยับ (หลังแต่ละรอบ หรือโควตาขยับ 1%): วาดแถบใหม่
+  on('session.measure', async ($, e, next) => {
+    const result = await next(e)
+    usage = { contextPercent: e.context.percent, rateLimits: e.rateLimits }
+    await paintBar($)
+    return result
   })
 
   // รอบใหม่ของการคุย (ไม่ใช่ Agent ย่อย): เสียงล้มเหลวกลับมาดังได้อีก 1 ครั้ง
