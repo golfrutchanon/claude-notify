@@ -29,8 +29,8 @@ describe('usage line', () => {
     expect(countdown(2 * 24 * HOUR)).toBe('2วัน')
     expect(countdown(42 * 60_000)).toBe('42น')
     expect(countdown(30_000)).toBe('<1น')
-    expect(longCountdown((47 * 60 + 32) * 60_000, 'seven_day')).toBe('1วัน 23ชั่วโมง 32นาที รีเซ็ตรอบสัปดาห์')
-    expect(longCountdown(2 * HOUR, 'five_hour')).toBe('2ชั่วโมง รีเซ็ตรอบ 5 ชั่วโมง')
+    expect(longCountdown((47 * 60 + 32) * 60_000, 'seven_day')).toBe('1วัน 23ชั่วโมง 32นาที - รีเซ็ตรอบสัปดาห์')
+    expect(longCountdown(2 * HOUR, 'five_hour')).toBe('2ชั่วโมง - รีเซ็ตรอบ 5 ชั่วโมง')
     expect(countdown(0)).toBe('กำลังรีเซ็ต')
     expect(countdown(-1)).toBe('กำลังรีเซ็ต')
   })
@@ -57,7 +57,7 @@ describe('usage line', () => {
         { kind: 'five_hour', percentUsed: 10.4, resetsAt: iso(NOW + 5 * HOUR + 10 * 60_000) },
       ],
     }, NOW)
-    expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชั่วโมง รีเซ็ตรอบสัปดาห์')
+    expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชั่วโมง - รีเซ็ตรอบสัปดาห์')
     expect(list.map(m => m.warn)).toEqual([false, false, true])
     expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, warn: false })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
@@ -106,7 +106,7 @@ describe('usage bar in the footer', () => {
       expect(await line()).toContain('แชท')
       expect(await line()).toContain('47%')
       expect(await line()).toContain('10% 2ชม')
-      expect(await line()).toMatch(/41% 4วัน.* รีเซ็ตรอบสัปดาห์/)
+      expect(await line()).toMatch(/41% 4วัน.* - รีเซ็ตรอบสัปดาห์/)
       expect(await line()).not.toContain('อีก')
       expect(status.every(t => t === undefined)).toBe(true)
 
