@@ -24,10 +24,10 @@ describe('usage line', () => {
   })
 
   test('เวลาก่อนรีเซ็ต สั้นหน่วยเดียว ไม่มีคำว่า "อีก"', async () => {
-    expect(countdown(5 * HOUR + 10 * 60_000 + 59_000)).toBe('5ชม.')
-    expect(countdown((2 * 24 + 1) * HOUR + 5 * 60_000)).toBe('2ว')
-    expect(countdown(42 * 60_000)).toBe('42น.')
-    expect(countdown(30_000)).toBe('<1น.')
+    expect(countdown(5 * HOUR + 10 * 60_000 + 59_000)).toBe('5ชม')
+    expect(countdown((2 * 24 + 1) * HOUR + 5 * 60_000)).toBe('2วัน 1ชม')
+    expect(countdown(42 * 60_000)).toBe('42น')
+    expect(countdown(30_000)).toBe('<1น')
     expect(countdown(0)).toBe('กำลังรีเซ็ต')
     expect(countdown(-1)).toBe('กำลังรีเซ็ต')
   })
@@ -54,7 +54,7 @@ describe('usage line', () => {
         { kind: 'five_hour', percentUsed: 10.4, resetsAt: iso(NOW + 5 * HOUR + 10 * 60_000) },
       ],
     }, NOW)
-    expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม. · 7D 92% 2ว')
+    expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชม')
     expect(list.map(m => m.warn)).toEqual([false, false, true])
     expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, warn: false })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
@@ -102,8 +102,8 @@ describe('usage bar in the footer', () => {
       // ชื่อนำหน้า % · เวลาสั้น ไม่มีคำว่า "อีก" · ไม่ใช้บรรทัดสถานะ (ที่มีชื่อมอสนำหน้า) แล้ว
       expect(await line()).toContain('แชท')
       expect(await line()).toContain('47%')
-      expect(await line()).toContain('10% 2ชม.')
-      expect(await line()).toContain('41% 4ว')
+      expect(await line()).toContain('10% 2ชม')
+      expect(await line()).toContain('41% 4วัน')
       expect(await line()).not.toContain('อีก')
       expect(status.every(t => t === undefined)).toBe(true)
 
@@ -117,11 +117,11 @@ describe('usage bar in the footer', () => {
       expect(await line()).toContain('60%')
       expect(await line()).toContain('25%')
 
-      // ผ่านไป 1 นาที: เวลารีเซ็ตเดิน (2 ชม. → 1 ชม. 59 น. ปัดลงเป็น 1ชม.)
+      // ผ่านไป 1 นาที: เวลารีเซ็ตเดิน (2 ชม. → 1 ชม. 59 น. ปัดลงเป็น 1ชม)
       fiveHour = { ...fiveHour, percentUsed: 25 }
       await clock.advance(60_000)
       await clock.settle()
-      expect(await line()).toContain('25% 1ชม.')
+      expect(await line()).toContain('25% 1ชม')
 
       // ปิดแถบ → ช่องกลับเป็นของแอป
       const off = await $.command.run({ command: 'notify', args: 'bar off', ...RUN })

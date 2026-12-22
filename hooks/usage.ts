@@ -38,16 +38,16 @@ export function litCells(percent: number): number {
   return Math.round((p / 100) * CELLS)
 }
 
-/** เวลาก่อนรีเซ็ต แบบสั้นหน่วยเดียว: 2ว · 5ชม. · 42น. · <1น. (ปัดลง) */
+/** เวลาก่อนรีเซ็ต: 2วัน 3ชม · 5ชม · 42น · <1น (ปัดลง) */
 export function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return 'กำลังรีเซ็ต'
   const totalMin = Math.floor(ms / 60_000)
-  if (totalMin < 1) return '<1น.'
+  if (totalMin < 1) return '<1น'
   const days = Math.floor(totalMin / 1440)
   const hours = Math.floor((totalMin % 1440) / 60)
-  if (days > 0) return `${days}ว`
-  if (hours > 0) return `${hours}ชม.`
-  return `${totalMin}น.`
+  if (days > 0) return `${days}วัน ${hours}ชม`
+  if (hours > 0) return `${hours}ชม`
+  return `${totalMin}น`
 }
 
 /** ชื่อของแต่ละช่วงโควตา · ชนิดที่ไม่รู้จักใช้ชื่อเดิม */
