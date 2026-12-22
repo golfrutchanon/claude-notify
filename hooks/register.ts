@@ -14,7 +14,7 @@
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
 // วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar เปิด-ปิด
 //
-// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชทแล้วทำต่อ
+// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชท
 // ไม่ล้างแชทเอง · /cv-noti handoff เปิด-ปิด
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
@@ -246,7 +246,7 @@ async function isBusy($: EngineInterface): Promise<boolean> {
   return true
 }
 
-/** ผู้ใช้กด "ล้างแชทแล้วทำต่อ": สรุปให้ทันปัจจุบัน → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
+/** ผู้ใช้กด "ล้างแชท": สรุปให้ทันปัจจุบัน → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
 async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void> {
   const turn = turns
   let message: string | undefined
@@ -567,7 +567,7 @@ export const register: Register = on => {
         }),
         Button({
           key: 'handoff-go',
-          label: 'ล้างแชทแล้วทำต่อ',
+          label: '🧹 ล้างแชท → ส่งงานไปทำแชทใหม่',
           variant: 'primary',
           onPress: async () => {
             await update($, offer, () => ({ ...o, stage: 'working' as const }))
