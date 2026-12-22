@@ -265,10 +265,10 @@ export const register: Register = on => {
     const runs = list.flatMap((m, i) => {
       const color = m.warn ? COLOR.warn : COLOR.used
       return [
-        Text({ children: `${i > 0 ? '  ' : ''}${m.name} ` }),
+        Text({ children: `${i > 0 ? '  ' : ''}${m.name}` }),
         Text({ color, children: BAR.repeat(m.lit) }),
         Text({ color: COLOR.rest, children: BAR.repeat(CELLS - m.lit) }),
-        Text({ bold: true, color, children: ` ${m.percent}%` }),
+        Text({ bold: true, color, children: `${m.percent}%` }),
         m.reset ? Text({ children: ` ${m.reset}` }) : null,
       ]
     })
