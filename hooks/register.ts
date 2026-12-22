@@ -11,7 +11,7 @@
 // (Mac /System/Library/Sounds · Windows C:\Windows\Media) แล้วเล่นผ่าน $.audio.play
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
 //
-// แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
+// แถบ usage: CV (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
 // วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /notify bar เปิด-ปิด
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
@@ -231,7 +231,7 @@ export const register: Register = on => {
       await refreshBar($)
       return {
         text: s.bar
-          ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5H · 7D พร้อมเวลารีเซ็ต)'
+          ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (CV · 5H · 7D พร้อมเวลารีเซ็ต)'
           : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /notify bar เพื่อเปิด',
       }
     }
