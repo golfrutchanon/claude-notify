@@ -1,12 +1,13 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { firstMessage, handoffPath, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
+import { firstMessage, gitSection, handoffPath, isComplete, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
 const BAND = { plugin: 'copvang-notify', component: 'AbovePrompt', surface: 'desktop', props: {} } as never
 const FILE = '/Users/a/.claude/handoffs/w-12345678.md'
+const SUMMARY = '## ค้างอยู่\nเขียนเทสต์\n## ขั้นต่อไป\n1. รันเทสต์'
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 
 describe('handoff logic', () => {
@@ -20,6 +21,9 @@ describe('handoff logic', () => {
   test('ไฟล์อยู่นอกโปรเจกต์ แยกตามแชท ใช้ได้ทั้ง Mac และ Windows', async () => {
     expect(handoffPath('/Users/a', '/Users/a/apps/my app', 'abcdefgh-1')).toBe('/Users/a/.claude/handoffs/my-app-abcdefgh.md')
     expect(handoffPath('C:\\Users\\a', 'C:\\งานที่ 1', 'abcdefgh-1')).toBe('C:\\Users\\a\\.claude\\handoffs\\งานที่-1-abcdefgh.md')
+    expect(gitSection('', '')).toBe('')
+    expect(gitSection(Array.from({ length: 40 }, (_, i) => ` M ${i}`).join('\n'), '')).toContain('อีก 10 ไฟล์')
+    expect(isComplete(SUMMARY)).toBe(true)
     expect(firstMessage('  สรุป ', undefined)).not.toContain('ไฟล์เก็บไว้')
   })
 
@@ -38,7 +42,7 @@ describe('handoff in the chat', () => {
     const clock = mock.clock(on, { now: NOW })
     mock.store(on, {})
     const log = { did: [] as string[], toasts: [] as string[], files: {} as Record<string, string>, forks: 0 }
-    const state = { percent: 10, reply: 'reply' in o ? o.reply : 'สรุปงาน', onFork: async () => {} }
+    const state = { percent: 10, reply: 'reply' in o ? o.reply : SUMMARY, tokens: undefined as number | undefined, onFork: async () => {} }
     on('fs.exists', () => ({ value: false }))
     on('fs.write', (_: any, e: any) => {
       if (o.writeFails) throw new Error('EACCES')
@@ -51,7 +55,7 @@ describe('handoff in the chat', () => {
     on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
     on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
     on('session.usage', () => ({
-      value: { startedAt: NOW, context: { window: 200_000, percent: state.percent }, rateLimits: [] },
+      value: { startedAt: NOW, context: { window: 200_000, percent: state.percent, tokens: state.tokens }, rateLimits: [] },
     }))
     on('model.fork', async () => {
       log.forks++
@@ -62,6 +66,9 @@ describe('handoff in the chat', () => {
           : { isAnswered: false, reason: 'nothing-to-fork' },
       }
     })
+    on('process.run', (_: any, e: any) => ({
+      value: { exitCode: 0, stdout: e.argv.includes('status') ? '## feat/x\n M a.ts\n' : 'abc123 feat: งานเดิม\n', stderr: '' },
+    }))
     on('ui.toast', (_: any, e: any) => { log.toasts.push(e.text); return { value: undefined } })
     on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
     on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
@@ -97,7 +104,10 @@ describe('handoff in the chat', () => {
     await c.turn(79)
     expect(c.log.forks).toBe(0)
     await c.turn(81)
-    expect(c.log.files[FILE]).toContain('สรุปงาน')
+    expect(c.log.files[FILE]).toContain('## ขั้นต่อไป')
+    // แนบสถานะ git จริง ไม่ใช่แค่ที่ Claude จำได้
+    expect(c.log.files[FILE]).toContain('## feat/x\n M a.ts')
+    expect(c.log.files[FILE]).toContain('abc123')
     expect(await c.band()).toBeUndefined()
     await c.turn(83)
     expect(c.log.forks).toBe(1)
@@ -107,7 +117,7 @@ describe('handoff in the chat', () => {
     expect(c.log.did).toEqual([])
     await c.press('handoff-go')
     expect(c.log.did[0]).toBe('/clear')
-    expect(c.log.did[1]).toContain('สรุปงาน')
+    expect(c.log.did[1]).toContain('1. รันเทสต์')
     expect(c.log.did[1]).toContain(FILE)
     expect(c.log.did.length).toBe(2)
     expect(await c.band()).toBeUndefined()
@@ -135,7 +145,7 @@ describe('handoff in the chat', () => {
     const c = await chat($, on)
     await c.turn(90)
     await c.turn(91)
-    c.state.reply = 'สรุปล่าสุด'
+    c.state.reply = `${SUMMARY} สรุปล่าสุด`
     await c.press('handoff-go')
     expect(c.log.did[1]).toContain('สรุปล่าสุด')
     await c.ui.unmount()
@@ -147,6 +157,30 @@ describe('handoff in the chat', () => {
     await c.press('handoff-go')
     expect(c.log.did).toEqual([])
     expect(c.log.toasts.join()).toContain('ยังไม่เคลียร์')
+    await c.ui.unmount()
+  })
+
+  test('สรุปขาดขั้นต่อไป → เขียนใหม่ 1 ครั้ง ยังขาดอยู่ห้ามเคลียร์', async ($, on) => {
+    const c = await chat($, on, { reply: 'ทำไปหลายอย่างแล้ว' })
+    await c.turn(81)
+    expect(c.log.forks).toBe(2)
+    expect(c.log.files[FILE]).toBeUndefined()
+    await c.turn(92)
+    await c.press('handoff-go')
+    expect(c.log.did).toEqual([])
+    await c.ui.unmount()
+  })
+
+  test('แชทถูกย่อระหว่างที่แถบถามค้างอยู่ → แถบหายเอง', async ($, on) => {
+    const c = await chat($, on)
+    c.state.tokens = 180_000
+    await c.turn(90)
+    await c.clock.advance(1000)
+    expect(await c.band()).toContain('90%')
+    c.state.tokens = undefined
+    await c.clock.advance(1000)
+    await c.clock.settle()
+    expect(await c.band()).toBeUndefined()
     await c.ui.unmount()
   })
 
@@ -166,7 +200,7 @@ describe('handoff in the chat', () => {
     await c.turn(90)
     await c.press('handoff-go')
     expect(c.log.did[0]).toBe('/clear')
-    expect(c.log.did[1]).toMatch(/^fill:[\s\S]*สรุปงาน/)
+    expect(c.log.did[1]).toMatch(/^fill:[\s\S]*รันเทสต์/)
     await c.ui.unmount()
   })
 

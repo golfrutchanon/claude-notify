@@ -18,20 +18,20 @@ export type Level = 'normal' | 'warning' | 'critical'
 
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type UsageInput = { contextPercent?: number; rateLimits: readonly Limit[] }
-export type ContextInput = { tokens?: number; window: number; percent?: number; breakdown?: { rawMaxTokens?: number } }
+export type ContextInput = { tokens?: number; window: number; percent?: number; breakdown?: { rawMaxTokens?: number; totalTokens?: number } }
 
 /** หนึ่งช่องบนแถบ: ชื่อ · % ปัดแล้ว · ช่องที่ทึบ · เวลาก่อนรีเซ็ต */
 export type Meter = { name: string; percent: number; lit: number; level: Level; reset?: string }
 
 /**
  * % ของแชทให้ตรงกับแอป: เทียบกับจุดที่แอปจะย่อแชท (rawMaxTokens) แบบเดียวกับมอส Skin
+ * หลังย่อหรือเคลียร์แชท แอปยังไม่มีจำนวนจริงจนกว่า Claude จะตอบครั้งถัดไป ใช้ค่าประมาณ (totalTokens) ไปก่อน
  * ไม่รู้จุดนั้น ใช้ % ที่แอปส่งมา
  */
 export function contextPercent(c: ContextInput): number | undefined {
   const at = c.breakdown?.rawMaxTokens
-  if (c.tokens !== undefined && at !== undefined && at > 0 && at < c.window) {
-    return Math.min(100, (c.tokens / at) * 100)
-  }
+  const tokens = c.tokens ?? c.breakdown?.totalTokens
+  if (tokens !== undefined && at !== undefined && at > 0) return Math.min(100, (tokens / at) * 100)
   return c.percent
 }
 

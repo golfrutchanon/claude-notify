@@ -24,7 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { HANDOFF_PROMPT, WRITE_AT, firstMessage, handoffPath, shouldOffer, shouldWrite } from './handoff.ts'
+import { GIT_COMMANDS, HANDOFF_PROMPT, WRITE_AT, firstMessage, gitSection, handoffPath, isComplete, shouldOffer, shouldWrite } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -46,6 +46,10 @@ const quiet = (): undefined => undefined
 
 let usage: UsageInput | undefined
 let ticker: Timer | undefined
+let watcher: Timer | undefined
+/** จำนวนโทเคนที่เห็นล่าสุด · ว่าง = แชทเพิ่งเริ่ม เพิ่งย่อ หรือเพิ่งเคลียร์ */
+let seenTokens: number | undefined
+let isWatching = false
 /** สิ่งที่ช่องขวาล่างวาด · เปลี่ยนค่านี้แล้วแอปวาดใหม่เอง */
 const shown = atom({ plugin: 'copvang-notify', key: 'meters' } as const, [] as Meter[])
 
@@ -93,26 +97,49 @@ async function resetHandoff($: EngineInterface): Promise<void> {
   await update($, offer, () => null)
 }
 
+/** สถานะ git จริงตอนนี้ (คนเขียนสรุปไม่มีเครื่องมือ จึงให้มอสอ่านเอง) · ไม่ใช่ git = ว่าง */
+async function readGit($: EngineInterface): Promise<string> {
+  try {
+    const root = await $.session.root()
+    const out = await Promise.all(
+      GIT_COMMANDS.map(async args => {
+        const r = await $.process.run(['git', '-C', root, ...args], { timeoutMs: 5000 })
+        return r.exitCode === 0 ? r.stdout : ''
+      }),
+    )
+    return gitSection(out[0] ?? '', out[1] ?? '')
+  } catch {
+    return ''
+  }
+}
+
 /** ให้ Claude สรุปแชทนี้แบบแยกออกไป (ไม่เพิ่มข้อความในแชท) แล้วเก็บเป็นไฟล์ · ไม่สำเร็จ = undefined */
 async function writeSummary($: EngineInterface): Promise<typeof summary> {
   if (isWriting) return undefined
   isWriting = true
   const turn = turns
   try {
-    const reply = await $.model.fork({ prompt: HANDOFF_PROMPT })
-    if (!reply.isAnswered || !reply.text.trim()) return undefined
+    let text = ''
+    // ขาด "ค้างอยู่" หรือ "ขั้นต่อไป" แชทใหม่จะไปต่อไม่ถูก: ให้เขียนใหม่ 1 ครั้ง
+    for (let i = 0; i < 2 && !isComplete(text); i++) {
+      const reply = await $.model.fork({ prompt: HANDOFF_PROMPT })
+      if (!reply.isAnswered) return undefined
+      text = reply.text.trim()
+    }
+    if (!isComplete(text)) return undefined
+    text += await readGit($)
     let path: string | undefined
     try {
       const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
       if (home) {
         const to = handoffPath(home, await $.session.root(), await $.session.id())
-        await $.fs.write(to, `${reply.text.trim()}\n`)
+        await $.fs.write(to, `${text}\n`)
         path = to
       }
     } catch {
       // เขียนไฟล์ไม่ได้ ยังมีสรุปในความจำ ใช้ส่งต่อได้
     }
-    const made = { text: reply.text, path }
+    const made = { text, path }
     if (turn === turns) summary = made
     return made
   } catch {
@@ -176,6 +203,27 @@ async function clearAndContinue($: EngineInterface): Promise<void> {
     } else $.ui.toast('⚠️ เคลียร์แชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
   } finally {
     await update($, offer, () => null).catch(quiet)
+  }
+}
+
+/**
+ * ดูทุก 1 วินาทีว่าแชทเปลี่ยนไหม (อ่านในเครื่อง ไม่เสียโทเคน) เปลี่ยนแล้วค่อยวาดใหม่
+ * ต้องดูเอง เพราะแอปส่ง session.measure เฉพาะตอนจบรอบ: ย่อแชทกลางรอบแล้วแถบจะค้างเลขเดิม
+ */
+async function watchChat($: EngineInterface): Promise<void> {
+  if (isWatching) return
+  isWatching = true
+  try {
+    const { tokens } = (await $.session.usage()).context
+    if (tokens === seenTokens) return
+    seenTokens = tokens
+    await refreshBar($)
+    // แชทถูกย่อหรือเคลียร์: สรุปและคำถามเดิมใช้ไม่ได้แล้ว
+    if (tokens === undefined && (await read($, offer))?.stage !== 'working') await resetHandoff($)
+  } catch {
+    // อ่านไม่ได้ รอรอบหน้า
+  } finally {
+    isWatching = false
   }
 }
 
@@ -308,6 +356,9 @@ export const register: Register = on => {
     // แถบ usage: วาดทันที แล้วเดินเวลารีเซ็ตทุก 1 นาที
     ticker?.cancel()
     ticker = $.clock.every(60_000, () => void refreshBar($))
+    watcher?.cancel()
+    watcher = $.clock.every(1000, () => void watchChat($))
+    seenTokens = (await $.session.usage().catch(quiet))?.context.tokens
     await refreshBar($)
     await $.command.register({
       name: 'notify',
@@ -374,8 +425,8 @@ export const register: Register = on => {
   // ตัวเลข usage ขยับ (หลังแต่ละรอบ หรือโควตาขยับ 1%): วาดแถบใหม่
   on('session.measure', async ($, e, next) => {
     const result = await next(e)
-    usage = { contextPercent: contextPercent(e.context), rateLimits: e.rateLimits }
-    await paintBar($)
+    // อ่านใหม่ทั้งชุด: ตัวเลขที่มากับเหตุการณ์นี้ไม่บอกจุดที่แอปจะย่อแชท
+    await refreshBar($)
     return result
   })
 

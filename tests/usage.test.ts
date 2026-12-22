@@ -50,6 +50,7 @@ describe('usage line', () => {
   test('% แชทเทียบจุดที่แอปย่อแชท แบบเดียวกับแอป', async () => {
     expect(contextPercent({ tokens: 94_000, window: 1_000_000, percent: 9, breakdown: { rawMaxTokens: 200_000 } })).toBe(47)
     expect(contextPercent({ tokens: 94_000, window: 200_000, percent: 47 })).toBe(47)
+    expect(contextPercent({ window: 1_000_000, breakdown: { rawMaxTokens: 400_000, totalTokens: 20_000 } })).toBe(5)
     expect(contextPercent({ window: 200_000 })).toBeUndefined()
   })
 
@@ -92,10 +93,11 @@ describe('usage bar in the footer', () => {
       on('session.start', ($, e) => ({ cwd: e.cwd }))
       on('command.register', ($, e) => ({ value: { command: e.name } }))
       on('ui.status', ($, e) => { status.push(e.text); return { value: undefined } })
-      on('session.usage', () => ({
+      let tokens = 94_000
+      on('session.usage', ($, e) => ({
         value: {
           startedAt: NOW,
-          context: { tokens: 94_000, window: 1_000_000, percent: 9, breakdown: BREAKDOWN },
+          context: { tokens, window: 1_000_000, percent: 9, ...(e.breakdown ? { breakdown: BREAKDOWN } : {}) },
           rateLimits: [fiveHour, week],
         },
       }))
@@ -114,10 +116,12 @@ describe('usage bar in the footer', () => {
       expect(await line()).not.toContain('อีก')
       expect(status.every(t => t === undefined)).toBe(true)
 
-      // ตัวเลขขยับ: แอปส่ง session.measure มาเอง
+      // ตัวเลขขยับ: แอปส่ง session.measure มาเอง (ของจริงไม่มี breakdown มาด้วย)
+      tokens = 120_000
+      fiveHour = { ...fiveHour, percentUsed: 25 }
       await $.session.measure({
-        context: { tokens: 120_000, window: 1_000_000, percent: 12, breakdown: BREAKDOWN },
-        rateLimits: [{ ...fiveHour, percentUsed: 25 }, week],
+        context: { tokens, window: 1_000_000, percent: 12 },
+        rateLimits: [fiveHour, week],
         changed: ['context', 'rateLimits'],
       })
       await clock.settle()
@@ -125,7 +129,6 @@ describe('usage bar in the footer', () => {
       expect(await line()).toContain('25%')
 
       // ผ่านไป 1 นาที: เวลารีเซ็ตเดิน (2 ชม. → 1 ชม. 59 น. ปัดลงเป็น 1ชม)
-      fiveHour = { ...fiveHour, percentUsed: 25 }
       await clock.advance(60_000)
       await clock.settle()
       expect(await line()).toContain('25% 1ชม')
@@ -142,6 +145,46 @@ describe('usage bar in the footer', () => {
       await ui.unmount()
     })
   }
+
+  test('ย่อแชทกลางรอบ: แถบเปลี่ยนเองใน 1 วินาที ไม่ต้องรอจบรอบ และขยับต่อเมื่อ Claude ตอบ', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    mock.store(on, {})
+    // ค่าที่วัดจาก Claude Code จริง: หลังย่อแชท tokens/percent หายไป เหลือค่าประมาณ totalTokens
+    let context: { tokens?: number; percent?: number } = { tokens: 178_000, percent: 18 }
+    let totalTokens = 178_000
+    let heavy = 0
+    on('fs.exists', () => ({ value: false }))
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('command.register', ($, e) => ({ value: { command: e.name } }))
+    on('session.usage', ($, e) => {
+      if (e.breakdown) heavy++
+      const breakdown = { rawMaxTokens: 200_000, totalTokens } as never
+      return { value: { startedAt: NOW, context: { window: 1_000_000, ...context, ...(e.breakdown ? { breakdown } : {}) }, rateLimits: [] } }
+    })
+    await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' })
+    await clock.settle()
+    const ui = await $.ui.mount({ ...FOOTER, surface: 'desktop' })
+    const line = async () => (await ui.find({ key: 'usage' }))?.text
+    expect(await line()).toContain('89%')
+
+    context = {}
+    totalTokens = 32_000
+    await clock.advance(1000)
+    await clock.settle()
+    expect(await line()).toContain('16%')
+
+    context = { tokens: 40_000, percent: 4 }
+    await clock.advance(1000)
+    await clock.settle()
+    expect(await line()).toContain('20%')
+
+    // ไม่มีอะไรเปลี่ยน = ไม่คำนวณหนักซ้ำ
+    const before = heavy
+    await clock.advance(10_000)
+    await clock.settle()
+    expect(heavy).toBe(before)
+    await ui.unmount()
+  })
 
   test('ใช้ API key (ไม่มีโควตา) และยังไม่รู้ context → ไม่ขึ้นแถบ', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
