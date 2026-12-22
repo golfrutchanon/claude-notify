@@ -1,8 +1,8 @@
 // copvang-notify — แถบ usage ที่แถบล่างของแอป (การคำนวณล้วนๆ ไม่แตะ $)
 //
 // ตัวอย่างที่ได้ (ช่องขวาล่าง ข้างชื่อโมเดล บรรทัดเดียว):
-//   แชท━━━47%  5H━━━10% 2ชม  7DAY━━━41% 2วัน 3ชม
-// ชื่อสั้นและไม่เว้นวรรคระหว่างชื่อ แถบ และ % เพื่อให้พอดีช่อง (เจ้าของเลือก 2026-12-22: 7DAY · เวลาเป็นเลข+ว / เลข+ชม.)
+//   แชท━━━47%  5H━━━10% 2ชม  สัปดาห์━━━41% 2วัน 3ชม
+// ชื่อสั้นและไม่เว้นวรรคระหว่างชื่อ แถบ และ % เพื่อให้พอดีช่อง (เจ้าของเลือก 2026-12-22: สัปดาห์ · เวลาเป็นเลข+ว / เลข+ชม.)
 // ช่องนี้กว้างได้ราว 420px เกินแล้วแอปตัดท้ายเป็น … จึงเขียนสั้น (เจ้าของเลือก: แถบครบ เวลาบอกหน่วยใหญ่สุดหน่วยเดียว)
 // ช่องนี้วาดได้แค่ตัวหนังสือ (ลองแล้ว: Svg และกล่องสีไม่ขึ้น) จึงวาดแถบด้วยตัวอักษร ━
 // ส่วนที่ใช้ไปเป็นสีฟ้า ที่เหลือสีเทา · ถึง 90% เป็นสีแดง
@@ -54,15 +54,15 @@ export function countdown(ms: number): string {
 export function limitName(kind: string): string {
   const k = kind.toLowerCase()
   if (k.includes('five') || k.includes('5h') || k.includes('5_h')) return '5H'
-  if (k.includes('seven') || k.includes('7d') || k.includes('week')) return '7DAY'
+  if (k.includes('seven') || k.includes('7d') || k.includes('week')) return 'สัปดาห์'
   if (k.includes('spend')) return 'วงเงิน'
   return kind.replace(/_/g, ' ')
 }
 
-/** 5H มาก่อน 7DAY แล้วตามด้วยแบบอื่น */
+/** 5H มาก่อน สัปดาห์ แล้วตามด้วยแบบอื่น */
 const ORDER = (kind: string): number => {
   const n = limitName(kind)
-  return n === '5H' ? 0 : n === '7DAY' ? 1 : 2
+  return n === '5H' ? 0 : n === 'สัปดาห์' ? 1 : 2
 }
 
 function meter(name: string, percent: number, reset?: string): Meter {
@@ -75,7 +75,7 @@ function meter(name: string, percent: number, reset?: string): Meter {
   }
 }
 
-/** ช่องทั้งหมดที่จะแสดง เรียง แชท → 5H → 7DAY · ไม่มีอะไร = [] */
+/** ช่องทั้งหมดที่จะแสดง เรียง แชท → 5H → สัปดาห์ · ไม่มีอะไร = [] */
 export function meters(u: UsageInput, now: number): Meter[] {
   const out: Meter[] = []
   if (typeof u.contextPercent === 'number' && Number.isFinite(u.contextPercent)) {
