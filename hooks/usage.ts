@@ -1,7 +1,7 @@
 // copvang-notify — แถบ usage ที่แถบล่างของแอป (การคำนวณล้วนๆ ไม่แตะ $)
 //
 // ตัวอย่างที่ได้ (ช่องขวาล่าง ข้างชื่อโมเดล บรรทัดเดียว):
-//   CV━━━47%  5H━━━10% 2ชม  7D━━━41% 2วัน 3ชม
+//   CW━━━47%  5H━━━10% 2ชม  7D━━━41% 2วัน 3ชม
 // ชื่อสั้นและไม่เว้นวรรคระหว่างชื่อ แถบ และ % เพื่อให้พอดีช่อง (เจ้าของเลือก 2026-12-22: 7D · เวลาเป็นเลข+ว / เลข+ชม.)
 // ช่องนี้กว้างได้ราว 420px เกินแล้วแอปตัดท้ายเป็น … จึงเขียนสั้น (เจ้าของเลือก: แถบครบ เวลาบอกหน่วยใหญ่สุดหน่วยเดียว)
 // ช่องนี้วาดได้แค่ตัวหนังสือ (ลองแล้ว: Svg และกล่องสีไม่ขึ้น) จึงวาดแถบด้วยตัวอักษร ━
@@ -75,11 +75,11 @@ function meter(name: string, percent: number, reset?: string): Meter {
   }
 }
 
-/** ช่องทั้งหมดที่จะแสดง เรียง CV → 5H → 7D · ไม่มีอะไร = [] */
+/** ช่องทั้งหมดที่จะแสดง เรียง CW → 5H → 7D · ไม่มีอะไร = [] */
 export function meters(u: UsageInput, now: number): Meter[] {
   const out: Meter[] = []
   if (typeof u.contextPercent === 'number' && Number.isFinite(u.contextPercent)) {
-    out.push(meter('CV', u.contextPercent))
+    out.push(meter('CW', u.contextPercent))
   }
   const limits = [...u.rateLimits].sort((a, b) => ORDER(a.kind) - ORDER(b.kind))
   for (const l of limits) {
