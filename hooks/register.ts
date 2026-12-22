@@ -24,7 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { GIT_COMMANDS, HANDOFF_PROMPT, firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from './handoff.ts'
+import { GIT_COMMANDS, HANDOFF_PROMPT, filesSection, firstMessage, gitSection, handoffPath, isComplete, isSkipped, marksOf, shouldOffer, shouldWrite, type WorkFile } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -98,9 +98,16 @@ async function resetHandoff($: EngineInterface): Promise<void> {
   await update($, offer, () => null)
 }
 
-/** สถานะ git จริงตอนนี้ (คนเขียนสรุปไม่มีเครื่องมือ จึงให้มอสอ่านเอง) · ไม่ใช่ git = ว่าง */
+/** สถานะจริงของงานตอนนี้ (คนเขียนสรุปไม่มีเครื่องมือ จึงให้มอสอ่านเอง) · มี git ใช้ git · ไม่มีใช้รายการไฟล์ */
+async function readState($: EngineInterface): Promise<string> {
+  return (await readGit($)) || (await readFiles($))
+}
+
+/** ไม่ใช่โฟลเดอร์ git หรืออ่านไม่ได้ = ว่าง */
 async function readGit($: EngineInterface): Promise<string> {
   try {
+    // ห้ามเรียก git ถ้าไม่ใช่โฟลเดอร์ git: Mac ที่ไม่เคยลงจะเด้งหน้าต่างให้ติดตั้งเครื่องมือนักพัฒนา
+    if ((await $.session.repo()) === null) return ''
     const root = await $.session.root()
     const out = await Promise.all(
       GIT_COMMANDS.map(async args => {
@@ -109,6 +116,44 @@ async function readGit($: EngineInterface): Promise<string> {
       }),
     )
     return gitSection(out[0] ?? '', out[1] ?? '')
+  } catch {
+    return ''
+  }
+}
+
+const MAX_DEPTH = 3
+const MAX_FOLDERS = 80
+
+/** ไฟล์ที่แก้ล่าสุดในโฟลเดอร์งาน ลึกไม่เกิน 3 ชั้น · เกิน 3 วินาทีใช้เท่าที่ได้ (โฟลเดอร์บนคลาวด์อาจช้า) */
+async function readFiles($: EngineInterface): Promise<string> {
+  const files: WorkFile[] = []
+  try {
+    const root = await $.session.root()
+    const sep = root.includes('\\') ? '\\' : '/'
+    const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
+    // เปิดที่โฟลเดอร์บ้านของเครื่อง: ดูแค่ชั้นแรก ไม่ไปค้น Desktop/Documents จน Mac เด้งขอสิทธิ์
+    const depth = root === home ? 0 : MAX_DEPTH
+    let level = ['']
+    const walk = async (): Promise<void> => {
+      for (let d = 0, seen = 0; d <= depth && level.length > 0 && seen < MAX_FOLDERS; d++) {
+        const folders = level.slice(0, MAX_FOLDERS - seen)
+        seen += folders.length
+        const next: string[] = []
+        await Promise.all(
+          folders.map(async folder => {
+            for (const f of await $.fs.list(folder ? `${root}${sep}${folder}` : root).catch(() => [])) {
+              if (isSkipped(f.name)) continue
+              const path = folder ? `${folder}${sep}${f.name}` : f.name
+              if (f.kind === 'dir') next.push(path)
+              else if (f.kind === 'file') files.push({ path, size: f.size, mtimeMs: f.mtimeMs })
+            }
+          }),
+        )
+        level = next
+      }
+    }
+    await Promise.race([walk(), $.clock.sleep(3000)])
+    return filesSection(files, await $.clock.now())
   } catch {
     return ''
   }
@@ -138,7 +183,7 @@ async function makeSummary($: EngineInterface): Promise<typeof summary> {
       text = reply.text.trim()
     }
     if (!isComplete(text)) return undefined
-    text += await readGit($)
+    text += await readState($)
     let path: string | undefined
     try {
       // USERPROFILE ก่อน: บน Windows ค่า HOME อาจเป็น /c/Users/… ซึ่งเขียนไฟล์ผิดที่ · Mac ไม่มี USERPROFILE

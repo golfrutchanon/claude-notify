@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
+import { filesSection, firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -51,10 +51,10 @@ describe('handoff logic', () => {
 
 describe('handoff in the chat', () => {
   /** แชทจำลอง: ปรับ % ได้ และจดทุกอย่างที่มอสสั่งแอป */
-  async function chat($: any, on: any, o: { reply?: string; submitFails?: boolean; fillFails?: boolean; writeFails?: boolean; compactAt?: number; env?: Record<string, string> } = {}) {
+  async function chat($: any, on: any, o: { reply?: string; submitFails?: boolean; fillFails?: boolean; writeFails?: boolean; compactAt?: number; env?: Record<string, string>; noGit?: boolean; gitFails?: boolean; root?: string; dirs?: Record<string, any[]>; hangs?: string } = {}) {
     const clock = mock.clock(on, { now: NOW })
     mock.store(on, {})
-    const log = { did: [] as string[], toasts: [] as string[], lines: [] as string[], files: {} as Record<string, string>, forks: 0 }
+    const log = { did: [] as string[], toasts: [] as string[], lines: [] as string[], files: {} as Record<string, string>, forks: 0, runs: 0, listed: [] as string[] }
     const state = { percent: 10, reply: 'reply' in o ? o.reply : SUMMARY, tokens: undefined as number | undefined, status: 'idle', onFork: async () => {}, onClear: async () => {} }
     on('fs.exists', () => ({ value: false }))
     on('fs.write', (_: any, e: any) => {
@@ -65,7 +65,14 @@ describe('handoff in the chat', () => {
     on('env.get', (_: any, e: any) => ({ value: (o.env ?? { HOME: '/Users/a' })[e.name] }))
     on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos', state: { status: state.status } } }) as never)
     on('ui.log', (_: any, e: any) => { log.lines.push(e.text); return { value: undefined } })
-    on('session.root', () => ({ value: '/w' }))
+    on('session.root', () => ({ value: o.root ?? '/w' }))
+    on('session.repo', () => ({ value: o.noGit ? null : { root: '/w', remote: null, internal: false, name: null } }))
+    on('fs.list', async (_: any, e: any) => {
+      log.listed.push(e.path)
+      if (e.path === o.hangs) await new Promise(() => {})
+      if (!o.dirs?.[e.path]) throw new Error('EACCES')
+      return { value: o.dirs[e.path] } as never
+    })
     on('session.id', () => ({ value: '12345678-aaaa' }))
     on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
     on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
@@ -90,9 +97,11 @@ describe('handoff in the chat', () => {
           : { isAnswered: false, reason: 'nothing-to-fork' },
       }
     })
-    on('process.run', (_: any, e: any) => ({
-      value: { exitCode: 0, stdout: e.argv.includes('status') ? '## feat/x\n M a.ts\n' : 'abc123 feat: งานเดิม\n', stderr: '' },
-    }))
+    on('process.run', (_: any, e: any) => {
+      log.runs++
+      const stdout = o.gitFails ? '' : e.argv.includes('status') ? '## feat/x\n M a.ts\n' : 'abc123 feat: งานเดิม\n'
+      return { value: { exitCode: o.gitFails ? 128 : 0, stdout, stderr: '' } }
+    })
     on('ui.toast', (_: any, e: any) => { log.toasts.push(e.text); return { value: undefined } })
     on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
     on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
@@ -132,6 +141,7 @@ describe('handoff in the chat', () => {
     // แนบสถานะ git จริง ไม่ใช่แค่ที่ Claude จำได้
     expect(c.log.files[FILE]).toContain('## feat/x\n M a.ts')
     expect(c.log.files[FILE]).toContain('abc123')
+    expect(c.log.listed).toEqual([])
     expect(await c.band()).toBeUndefined()
     await c.turn(83)
     expect(c.log.forks).toBe(1)
@@ -312,6 +322,59 @@ describe('handoff in the chat', () => {
     await c.turn(81)
     // เทสต์บน Mac เติมโฟลเดอร์ปัจจุบันนำหน้า path แบบ Windows จึงดูแค่ส่วนท้าย
     expect(Object.keys(c.log.files).join()).toMatch(/C:\\Users\\a\\\.claude\\handoffs\\w-12345678\.md$/)
+    await c.ui.unmount()
+  })
+
+  const file = (name: string, minutesAgo: number, size = 2_000_000) => ({ name, kind: 'file', size, mtimeMs: NOW - minutesAgo * 60_000, isLink: false })
+  const dir = (name: string) => ({ name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false })
+  const VIDEO = {
+    '/w': [file('.DS_Store', 1), file('script.md', 90, 900), dir('raw'), dir('.cache'), dir('EP1.fcpbundle')],
+    '/w/raw': [file('clip.mp4', 3000, 2_400_000_000), file('ซับ.srt', 5), dir('ลึก')],
+    '/w/raw/ลึก': [dir('a')],
+    '/w/raw/ลึก/a': [file('d3.txt', 7), dir('b')],
+    '/w/raw/ลึก/a/b': [file('d4.txt', 1)],
+  }
+
+  test('โฟลเดอร์ไม่มี git (เช่นงานตัดต่อ): ไม่เรียก git เลย แนบไฟล์ที่แก้ล่าสุดแทน แล้วส่งต่อได้ครบ', async ($, on) => {
+    const c = await chat($, on, { noGit: true, dirs: VIDEO })
+    await c.turn(90)
+    const text = c.log.files[FILE]!
+    expect(c.log.runs).toBe(0)
+    expect(text).not.toContain('git')
+    expect(text.slice(text.indexOf('- '))).toMatch(/^- raw\/ซับ\.srt · 1\.9 MB · 5 นาทีก่อน\n- raw\/ลึก\/a\/d3\.txt .*\n- script\.md · 900 B · 1 ชั่วโมงก่อน\n- raw\/clip\.mp4 · 2\.2 GB · 2 วันก่อน\n$/)
+    // ไม่เข้าโฟลเดอร์ซ่อน คลัง Final Cut หรือลึกเกิน 3 ชั้น
+    expect(c.log.listed.sort()).toEqual(['/w', '/w/raw', '/w/raw/ลึก', '/w/raw/ลึก/a'])
+    await c.press('handoff-go')
+    expect(c.log.did[0]).toBe('/clear')
+    expect(c.log.did[1]).toContain('raw/ซับ.srt')
+    await c.ui.unmount()
+  })
+
+  test('มี git: ใช้ git อย่างเดียว · git อ่านไม่ได้: ใช้รายการไฟล์แทน', async ($, on) => {
+    const c = await chat($, on, { gitFails: true, dirs: VIDEO })
+    await c.turn(81)
+    expect(c.log.runs).toBe(2)
+    expect(c.log.files[FILE]).toContain('raw/clip.mp4')
+    await c.ui.unmount()
+  })
+
+  test('เปิดที่โฟลเดอร์บ้านของเครื่อง: ดูแค่ชั้นแรก ไม่ไปค้น Desktop/Documents', async ($, on) => {
+    const c = await chat($, on, { noGit: true, root: '/Users/a', dirs: { '/Users/a': [dir('Documents'), dir('Desktop'), file('note.txt', 2)] } })
+    await c.turn(81)
+    expect(c.log.listed).toEqual(['/Users/a'])
+    expect(Object.values(c.log.files).join()).toContain('note.txt')
+    await c.ui.unmount()
+  })
+
+  test('โฟลเดอร์คลาวด์ค้าง: รอไม่เกิน 3 วินาที ใช้เท่าที่ได้ · ว่างเปล่าก็ยังส่งต่อได้', async ($, on) => {
+    const c = await chat($, on, { noGit: true, dirs: VIDEO, hangs: '/w/raw' })
+    await c.turn(90)
+    expect(c.log.files[FILE]).toBeUndefined()
+    await c.clock.advance(3000)
+    await c.clock.settle()
+    expect(c.log.files[FILE]).toContain('script.md')
+    expect(await c.band()).toContain('90%')
+    expect(filesSection([], NOW)).toBe('')
     await c.ui.unmount()
   })
 
