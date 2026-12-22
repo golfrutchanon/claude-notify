@@ -33,10 +33,10 @@ describe('usage line', () => {
   })
 
   test('ชื่อช่วงโควตา', async () => {
-    expect(limitName('five_hour')).toBe('5 ชม.')
-    expect(limitName('seven_day')).toBe('สัปดาห์')
+    expect(limitName('five_hour')).toBe('5ชม.')
+    expect(limitName('seven_day')).toBe('7วัน')
     expect(limitName('spend_limit')).toBe('วงเงิน')
-    expect(limitName('seven_day_opus')).toBe('สัปดาห์')
+    expect(limitName('seven_day_opus')).toBe('7วัน')
     expect(limitName('other_thing')).toBe('other thing')
   })
 
@@ -54,7 +54,7 @@ describe('usage line', () => {
         { kind: 'five_hour', percentUsed: 10.4, resetsAt: iso(NOW + 5 * HOUR + 10 * 60_000) },
       ],
     }, NOW)
-    expect(usageLine(list)).toBe('แชท 47% · 5 ชม. 10% 5ชม. · สัปดาห์ 92% 2ว')
+    expect(usageLine(list)).toBe('แชท 47% · 5ชม. 10% 5ชม. · 7วัน 92% 2ว')
     expect(list.map(m => m.warn)).toEqual([false, false, true])
     expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, warn: false })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
