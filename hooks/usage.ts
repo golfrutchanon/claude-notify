@@ -50,7 +50,7 @@ export function countdown(ms: number): string {
   return `${totalMin}น`
 }
 
-/** เวลาแบบเต็มของช่องสุดท้าย: รีเซ็ตสัปดาห์ใน 1 วัน 23 ชั่วโมง 32 นาที */
+/** ช่องสุดท้าย: เวลาสั้นให้เห็นบนแถบ ตามด้วยข้อความเต็มที่เห็นตอนชี้เมาส์: 1วัน 23ชม รีเซ็ตสัปดาห์ใน 1 วัน 23 ชั่วโมง 32 นาที */
 export function longCountdown(ms: number, kind: string): string {
   if (!Number.isFinite(ms) || ms < 60_000) return countdown(ms)
   const totalMin = Math.floor(ms / 60_000)
@@ -59,7 +59,7 @@ export function longCountdown(ms: number, kind: string): string {
   const mins = totalMin % 60
   const time = [days && `${days} วัน`, hours && `${hours} ชั่วโมง`, mins && `${mins} นาที`].filter(Boolean).join(' ')
   const name = limitName(kind)
-  return `รีเซ็ต${name === '7D' ? 'สัปดาห์' : name === '5H' ? 'รอบ 5 ชั่วโมง ' : name}ใน ${time}`
+  return `${countdown(ms)} รีเซ็ต${name === '7D' ? 'สัปดาห์' : name === '5H' ? 'รอบ 5 ชั่วโมง ' : name}ใน ${time}`
 }
 
 /** ชื่อของแต่ละช่วงโควตา · ชนิดที่ไม่รู้จักใช้ชื่อเดิม */
@@ -96,7 +96,7 @@ export function meters(u: UsageInput, now: number): Meter[] {
   const limits = u.rateLimits
     .filter(l => Number.isFinite(l.percentUsed))
     .sort((a, b) => ORDER(a.kind) - ORDER(b.kind))
-  // ช่องสุดท้ายใช้เวลาแบบเต็ม: แอปตัดท้ายเป็น … และกล่องตอนชี้เมาส์โชว์ข้อความทั้งช่อง จึงห้ามใส่ข้อมูลซ้ำ
+  // ช่องสุดท้ายต่อท้ายด้วยข้อความเต็ม: แอปตัดท้ายเป็น … ส่วนกล่องตอนชี้เมาส์โชว์ข้อความทั้งช่อง
   for (const [i, l] of limits.entries()) {
     const text = (ms: number) => (i === limits.length - 1 ? longCountdown(ms, l.kind) : countdown(ms))
     const at = l.resetsAt === undefined ? NaN : Date.parse(l.resetsAt)
