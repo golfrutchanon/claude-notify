@@ -13,6 +13,9 @@
 //
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
 // วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /notify bar เปิด-ปิด
+//
+// ส่งต่องาน: แชทถึง 80% เขียนสรุปเก็บเป็นไฟล์ · ถึง 90% ขึ้นแถบเหนือช่องพิมพ์ให้กดเคลียร์แล้วทำต่อ
+// ไม่เคลียร์เอง · /notify handoff เปิด-ปิด
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
@@ -21,6 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
+import { HANDOFF_PROMPT, WRITE_AT, firstMessage, handoffPath, shouldOffer, shouldWrite } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -66,6 +70,113 @@ async function refreshBar($: EngineInterface): Promise<void> {
     // อ่านไม่ได้ ใช้ค่าเดิม
   }
   await paintBar($)
+}
+
+// ---------------------------------------------------------------------------
+// ส่งต่องานเมื่อแชทใกล้เต็ม
+
+/** แถบเหนือช่องพิมพ์ */
+const offer = atom({ plugin: 'copvang-notify', key: 'handoff' } as const, null)
+/** สรุปล่าสุดของแชทนี้ · ว่าง = ยังไม่มี หรือคุยต่อไปแล้วจนสรุปเก่า */
+let summary: { text: string; path: string | undefined } | undefined
+let savedAt = 0
+let snoozedAt = 0
+let hasBackground = false
+let isWriting = false
+/** นับรอบการคุย ใช้ดูว่ามีข้อความใหม่แทรกระหว่างเขียนสรุปไหม */
+let turns = 0
+
+async function resetHandoff($: EngineInterface): Promise<void> {
+  summary = undefined
+  savedAt = 0
+  snoozedAt = 0
+  await update($, offer, () => null)
+}
+
+/** ให้ Claude สรุปแชทนี้แบบแยกออกไป (ไม่เพิ่มข้อความในแชท) แล้วเก็บเป็นไฟล์ · ไม่สำเร็จ = undefined */
+async function writeSummary($: EngineInterface): Promise<typeof summary> {
+  if (isWriting) return undefined
+  isWriting = true
+  const turn = turns
+  try {
+    const reply = await $.model.fork({ prompt: HANDOFF_PROMPT })
+    if (!reply.isAnswered || !reply.text.trim()) return undefined
+    let path: string | undefined
+    try {
+      const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+      if (home) {
+        const to = handoffPath(home, await $.session.root(), await $.session.id())
+        await $.fs.write(to, `${reply.text.trim()}\n`)
+        path = to
+      }
+    } catch {
+      // เขียนไฟล์ไม่ได้ ยังมีสรุปในความจำ ใช้ส่งต่อได้
+    }
+    const made = { text: reply.text, path }
+    if (turn === turns) summary = made
+    return made
+  } catch {
+    return undefined
+  } finally {
+    isWriting = false
+  }
+}
+
+/** หลังตอบจบแต่ละรอบ: ดู % แล้วเขียนสรุปหรือถาม · force = ผู้ใช้สั่ง /notify handoff now */
+async function checkHandoff($: EngineInterface, force = false): Promise<void> {
+  try {
+    if (!force && !(await loadSettings($)).handoff) return
+    if ((await read($, offer))?.stage === 'working') return
+    const turn = turns
+    const percent = Math.round(contextPercent((await $.session.usage({ breakdown: 'summary' })).context) ?? 0)
+    if (percent < WRITE_AT && !force) return await resetHandoff($)
+    const willOffer = force || shouldOffer(percent, snoozedAt)
+    if (force || shouldWrite(percent, savedAt)) {
+      const made = await writeSummary($)
+      if (made) {
+        savedAt = percent
+        if (!willOffer) $.ui.toast(`📝 แชทใช้ไป ${percent}% · ${made.path ? 'เก็บสรุปงานไว้เป็นไฟล์แล้ว' : 'สรุปงานไว้แล้ว แต่เก็บเป็นไฟล์ไม่ได้'}`)
+      } else if (force) {
+        $.ui.toast('⚠️ ยังสรุปงานไม่ได้ ลองใหม่หลัง Claude ตอบจบ')
+        return
+      }
+    }
+    // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น
+    if (willOffer && turn === turns) await update($, offer, () => ({ stage: 'offer' as const, percent, hasBackground }))
+  } catch {
+    // ส่งต่องานต้องไม่ทำให้งานของ Claude สะดุด
+  }
+}
+
+/** ผู้ใช้กด "เคลียร์แล้วทำต่อ": สรุปให้ทันปัจจุบัน → เคลียร์ → ส่งสรุปเข้าแชทใหม่ */
+async function clearAndContinue($: EngineInterface): Promise<void> {
+  const turn = turns
+  let message: string | undefined
+  let isCleared = false
+  try {
+    const made = summary ?? (await writeSummary($))
+    if (!made) {
+      $.ui.toast('⚠️ สรุปงานไม่สำเร็จ จึงยังไม่เคลียร์แชท')
+      return
+    }
+    if (turn !== turns) {
+      $.ui.toast('มีข้อความใหม่ระหว่างสรุป จึงยังไม่เคลียร์แชท')
+      return
+    }
+    message = firstMessage(made.text, made.path)
+    await $.command.run({ command: 'clear', args: '' })
+    isCleared = true
+    await resetHandoff($)
+    await $.prompt.submit({ text: message })
+  } catch {
+    if (isCleared && message) {
+      // แชทเคลียร์แล้วแต่ส่งไม่ได้: วางไว้ในช่องพิมพ์ให้กดส่งเอง
+      const filled = await $.prompt.fill({ text: message }).catch(() => ({ isFilled: false }))
+      $.ui.toast(filled.isFilled ? 'เคลียร์แล้ว สรุปอยู่ในช่องพิมพ์ กดส่งได้เลย' : '⚠️ เคลียร์แล้วแต่ส่งสรุปไม่ได้ ดูไฟล์ใน ~/.claude/handoffs')
+    } else $.ui.toast('⚠️ เคลียร์แชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
+  } finally {
+    await update($, offer, () => null).catch(quiet)
+  }
 }
 
 async function loadSettings($: EngineInterface): Promise<Settings> {
@@ -191,6 +302,7 @@ export const register: Register = on => {
     const started = await next(e)
     failRang = false
     mainBusyUntil = 0
+    await resetHandoff($).catch(quiet)
     await detectPlatform($)
     await loadSettings($)
     // แถบ usage: วาดทันที แล้วเดินเวลารีเซ็ตทุก 1 นาที
@@ -200,7 +312,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'notify',
       description: 'เสียงแจ้งเตือน: เปิด-ปิดทั้งหมด · /notify test ลองฟัง · /notify fail off ปิดทีละจังหวะ',
-      argumentHint: '[test | status | on | off | <จังหวะ> on|off]',
+      argumentHint: '[test | status | on | off | bar | handoff | <จังหวะ> on|off]',
       immediate: true,
     }).catch(quiet)
     // เตรียมเสียงหลักไว้ก่อน จะได้ดังทันทีตอนต้องใช้
@@ -222,6 +334,11 @@ export const register: Register = on => {
         ].filter(Boolean).join('\n'),
       }
     }
+    if (cmd.kind === 'handoffNow') {
+      // เริ่มจากตัวตั้งเวลา เพราะคำสั่งต้องจบก่อน
+      $.clock.after(300, () => void checkHandoff($, true))
+      return { text: '📝 กำลังสรุปงาน เสร็จแล้วจะถามเหนือช่องพิมพ์ว่าจะเคลียร์แชทไหม' }
+    }
     if (cmd.kind === 'status') return { text: statusText(now) }
     if (cmd.kind === 'help') return { text: HELP }
     if (cmd.kind === 'unknown') return { text: `ไม่รู้จัก "${cmd.word}"\n${HELP}` }
@@ -233,6 +350,14 @@ export const register: Register = on => {
         text: s.bar
           ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5H · 7D พร้อมเวลารีเซ็ต)'
           : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /notify bar เพื่อเปิด',
+      }
+    }
+    if (cmd.kind === 'handoff') {
+      if (!s.handoff) await update($, offer, () => null)
+      return {
+        text: s.handoff
+          ? '📝 เปิดส่งต่องานแล้ว · แชทถึง 80% เก็บสรุปเป็นไฟล์ · ถึง 90% ถามว่าจะเคลียร์ไหม'
+          : '⬜ ปิดส่งต่องานแล้ว · /notify handoff เพื่อเปิด',
       }
     }
     if (cmd.kind === 'part') {
@@ -281,9 +406,59 @@ export const register: Register = on => {
   })
 
   // รอบใหม่ของการคุย (ไม่ใช่ Agent ย่อย): เสียงล้มเหลวกลับมาดังได้อีก 1 ครั้ง
-  on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) failRang = false
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      failRang = false
+      turns++
+      summary = undefined
+      await update($, offer, o => (o?.stage === 'offer' ? null : o)).catch(quiet)
+    }
     return next(e)
+  })
+
+  // จบรอบ: ค่อยดูว่าแชทใกล้เต็มไหม (ทำนอก hook เพราะสรุปได้หลังรอบจบแล้วเท่านั้น)
+  on('turn.complete', async ($, e, next) => {
+    const result = await next(e)
+    if (e.agentId === undefined && e.reason === 'answer') $.clock.after(300, () => void checkHandoff($))
+    return result
+  })
+
+  // แถบส่งต่องานเหนือช่องพิมพ์ · ขึ้นเฉพาะตอนต้องเลือก
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const o = await read($, offer)
+    if (o === null || e.props.hasSurvey) return next(e)
+    const { Box, Button, Text } = $.ui.resolve(e)
+    if (o.stage === 'working') return Box({ key: 'handoff', children: Text({ children: '📝 กำลังสรุปงานแล้วเคลียร์แชท…' }) })
+    return Box({
+      key: 'handoff',
+      flexDirection: 'row',
+      gap: 'md',
+      alignItems: 'center',
+      children: [
+        Text({
+          children: o.hasBackground
+            ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง เคลียร์แล้วอาจไม่ได้รับแจ้งผล`
+            : `แชทใช้ไป ${o.percent}% · เริ่มแชทใหม่แล้วทำงานต่อไหม`,
+        }),
+        Button({
+          key: 'handoff-go',
+          label: 'เคลียร์แล้วทำต่อ',
+          variant: 'primary',
+          onPress: async () => {
+            await update($, offer, () => ({ ...o, stage: 'working' as const }))
+            $.clock.after(50, () => void clearAndContinue($))
+          },
+        }),
+        Button({
+          key: 'handoff-stay',
+          label: 'คุยต่อ',
+          onPress: async () => {
+            snoozedAt = o.percent
+            await update($, offer, () => null)
+          },
+        }),
+      ],
+    })
   })
 
   // (ข) Claude ถามคำถาม: ดังก่อนกล่องคำถามขึ้น (next รอจนคุณตอบ)
@@ -313,6 +488,7 @@ export const register: Register = on => {
     const result = await next(e)
     const isBlocked = (result as { decision?: unknown } | undefined)?.decision === 'block'
     const isWaiting = (e.background_tasks?.length ?? 0) > 0 || (e.session_crons?.length ?? 0) > 0
+    hasBackground = isWaiting
     if (!isBlocked && !isWaiting) void ring($, 'done')
     return result
   })

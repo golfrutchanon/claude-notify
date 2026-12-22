@@ -19,18 +19,19 @@ export const SOUND_NAME: Record<Part, string> = {
   fail: 'ตุ๊บ (Basso)',
 }
 
-/** enabled = สวิตช์ใหญ่ของเสียง · bar = แถบ usage ที่แถบล่าง (แยกจากเสียง) */
-export type Settings = { enabled: boolean; parts: Record<Part, boolean>; bar: boolean }
+/** enabled = สวิตช์ใหญ่ของเสียง · bar = แถบ usage ที่แถบล่าง · handoff = ส่งต่องานเมื่อแชทใกล้เต็ม (สองตัวหลังแยกจากเสียง) */
+export type Settings = { enabled: boolean; parts: Record<Part, boolean>; bar: boolean; handoff: boolean }
 
 export const DEFAULTS: Settings = {
   enabled: true,
   parts: { done: true, ask: true, perm: true, fail: true },
   bar: true,
+  handoff: true,
 }
 
 /** อ่านค่าที่เก็บไว้ (อาจมาจากเวอร์ชันเก่าหรือเสีย) ให้เป็นค่าตั้งที่ใช้ได้เสมอ */
 export function settingsOf(raw: unknown): Settings {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; parts?: unknown; bar?: unknown }
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { enabled?: unknown; parts?: unknown; bar?: unknown; handoff?: unknown }
   const p = (r.parts && typeof r.parts === 'object' ? r.parts : {}) as Record<string, unknown>
   const parts = { ...DEFAULTS.parts }
   for (const k of PARTS) if (typeof p[k] === 'boolean') parts[k] = p[k] as boolean
@@ -38,6 +39,7 @@ export function settingsOf(raw: unknown): Settings {
     enabled: typeof r.enabled === 'boolean' ? r.enabled : DEFAULTS.enabled,
     parts,
     bar: typeof r.bar === 'boolean' ? r.bar : DEFAULTS.bar,
+    handoff: typeof r.handoff === 'boolean' ? r.handoff : DEFAULTS.handoff,
   }
 }
 
@@ -53,6 +55,8 @@ const ALIAS: Record<string, Part> = {
   fail: 'fail', error: 'fail', ล้มเหลว: 'fail', พัง: 'fail', ผิดพลาด: 'fail',
 }
 const BAR_WORDS = new Set(['bar', 'usage', 'limit', 'แถบ', 'โควตา', 'ยูสเสจ'])
+const HANDOFF_WORDS = new Set(['handoff', 'ส่งต่อ', 'ส่งต่องาน'])
+const NOW = new Set(['now', 'เลย', 'เดี๋ยวนี้'])
 const ON = new Set(['on', 'เปิด', '1', 'true', 'yes'])
 const OFF = new Set(['off', 'ปิด', '0', 'false', 'no'])
 
@@ -64,6 +68,8 @@ export type Command =
   | { kind: 'help' }
   | { kind: 'part'; part: Part; value?: boolean }
   | { kind: 'bar'; value?: boolean }
+  | { kind: 'handoff'; value?: boolean }
+  | { kind: 'handoffNow' }
   | { kind: 'unknown'; word: string }
 
 export function parseCommand(args: string): Command {
@@ -79,6 +85,12 @@ export function parseCommand(args: string): Command {
     if (b !== undefined && ON.has(b)) return { kind: 'bar', value: true }
     if (b !== undefined && OFF.has(b)) return { kind: 'bar', value: false }
     return { kind: 'bar' }
+  }
+  if (HANDOFF_WORDS.has(a)) {
+    if (b !== undefined && NOW.has(b)) return { kind: 'handoffNow' }
+    if (b !== undefined && ON.has(b)) return { kind: 'handoff', value: true }
+    if (b !== undefined && OFF.has(b)) return { kind: 'handoff', value: false }
+    return { kind: 'handoff' }
   }
   const part = ALIAS[a]
   if (!part) return { kind: 'unknown', word: a }
@@ -97,6 +109,7 @@ export function apply(s: Settings, c: Command): Settings {
     return { ...s, enabled: value ? true : s.enabled, parts: { ...s.parts, [c.part]: value } }
   }
   if (c.kind === 'bar') return { ...s, bar: c.value ?? !s.bar }
+  if (c.kind === 'handoff') return { ...s, handoff: c.value ?? !s.handoff }
   return s
 }
 
@@ -104,7 +117,8 @@ export function statusText(s: Settings): string {
   const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /notify เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
   const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /notify bar เปิด-ปิด`
-  return [head, ...rows, bar].join('\n')
+  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (สรุปที่ 80% · ถามที่ 90%) — /notify handoff เปิด-ปิด`
+  return [head, ...rows, bar, handoff].join('\n')
 }
 
 export const HELP = [
@@ -115,6 +129,8 @@ export const HELP = [
   '  /notify <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /notify fail off · /notify done on',
   `  จังหวะ: ${PARTS.join(' · ')}`,
   '  /notify bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',
+  '  /notify handoff on|off   เปิด-ปิดส่งต่องานเมื่อแชทใกล้เต็ม',
+  '  /notify handoff now   สรุปงานตอนนี้ แล้วถามว่าจะเคลียร์ไหม',
 ].join('\n')
 
 // ---------------------------------------------------------------------------
