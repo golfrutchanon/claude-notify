@@ -1,11 +1,12 @@
 // copvang-notify — แถบ usage ที่แถบล่างของแอป (การคำนวณล้วนๆ ไม่แตะ $)
 //
 // ตัวอย่างที่ได้ (ช่องขวาล่าง ข้างชื่อโมเดล บรรทัดเดียว):
-//   แชท ━━━━━━ 47%   5 ชม. ━━━━━━ 10% 2 ชม. 0 น.   สัปดาห์ ━━━━━━ 41% 4 วัน 0 ชม.
+//   แชท ━━━ 47%  5 ชม. ━━━ 10% 2ชม.  สัปดาห์ ━━━ 41% 4ว
+// ช่องนี้กว้างได้ราว 420px เกินแล้วแอปตัดท้ายเป็น … จึงเขียนสั้น (เจ้าของเลือก: แถบครบ เวลาบอกหน่วยใหญ่สุดหน่วยเดียว)
 // ช่องนี้วาดได้แค่ตัวหนังสือ (ลองแล้ว: Svg และกล่องสีไม่ขึ้น) จึงวาดแถบด้วยตัวอักษร ━
 // ส่วนที่ใช้ไปเป็นสีฟ้า ที่เหลือสีเทา · ถึง 90% เป็นสีแดง
 
-export const CELLS = 6
+export const CELLS = 3
 export const BAR = '━'
 /** ใช้ไปถึงเท่านี้เปลี่ยนเป็นสีแดง */
 export const WARN_AT = 90
@@ -36,17 +37,16 @@ export function litCells(percent: number): number {
   return Math.round((p / 100) * CELLS)
 }
 
-/** เวลาก่อนรีเซ็ต: 2 วัน 1 ชม. · 5 ชม. 10 น. · 42 น. · <1 น. */
+/** เวลาก่อนรีเซ็ต แบบสั้นหน่วยเดียว: 2ว · 5ชม. · 42น. · <1น. (ปัดลง) */
 export function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return 'กำลังรีเซ็ต'
   const totalMin = Math.floor(ms / 60_000)
-  if (totalMin < 1) return '<1 น.'
+  if (totalMin < 1) return '<1น.'
   const days = Math.floor(totalMin / 1440)
   const hours = Math.floor((totalMin % 1440) / 60)
-  const mins = totalMin % 60
-  if (days > 0) return `${days} วัน ${hours} ชม.`
-  if (hours > 0) return `${hours} ชม. ${mins} น.`
-  return `${mins} น.`
+  if (days > 0) return `${days}ว`
+  if (hours > 0) return `${hours}ชม.`
+  return `${totalMin}น.`
 }
 
 /** ชื่อของแต่ละช่วงโควตา · ชนิดที่ไม่รู้จักใช้ชื่อเดิม */

@@ -261,33 +261,22 @@ export const register: Register = on => {
     const engine = await next(e)
     if (list.length === 0) return engine
     const { Box, Text } = $.ui.resolve(e)
+    // ตัวหนังสือก้อนเดียว ไม่มีช่องว่างของกล่องคั่น เพื่อให้ใส่ในช่องแคบได้มากที่สุด
+    const runs = list.flatMap((m, i) => {
+      const color = m.warn ? COLOR.warn : COLOR.used
+      return [
+        Text({ children: `${i > 0 ? '  ' : ''}${m.name} ` }),
+        Text({ color, children: BAR.repeat(m.lit) }),
+        Text({ color: COLOR.rest, children: BAR.repeat(CELLS - m.lit) }),
+        Text({ bold: true, color, children: ` ${m.percent}%` }),
+        m.reset ? Text({ children: ` ${m.reset}` }) : null,
+      ]
+    })
     return Box({
       flexDirection: 'row',
       gap: 'md',
       alignItems: 'center',
-      children: [
-        ...list.map(m => {
-          const color = m.warn ? COLOR.warn : COLOR.used
-          return Box({
-            key: `usage-${m.name}`,
-            flexDirection: 'row',
-            gap: 'xs',
-            alignItems: 'center',
-            children: [
-              Text({ children: m.name }),
-              Text({
-                children: [
-                  Text({ color, children: BAR.repeat(m.lit) }),
-                  Text({ color: COLOR.rest, children: BAR.repeat(CELLS - m.lit) }),
-                ],
-              }),
-              Text({ bold: true, color, children: `${m.percent}%` }),
-              m.reset ? Text({ children: m.reset }) : null,
-            ],
-          })
-        }),
-        engine,
-      ],
+      children: [Box({ key: 'usage', children: Text({ wrap: 'truncate-end', children: runs }) }), engine],
     })
   })
 
