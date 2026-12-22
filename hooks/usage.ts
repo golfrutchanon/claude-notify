@@ -25,7 +25,7 @@ export type Meter = { name: string; percent: number; lit: number; level: Level; 
 
 /**
  * % ของแชทให้ตรงกับแอป: เทียบกับจุดที่แอปจะย่อแชท (rawMaxTokens) แบบเดียวกับมอส Skin
- * หลังย่อหรือเคลียร์แชท แอปยังไม่มีจำนวนจริงจนกว่า Claude จะตอบครั้งถัดไป ใช้ค่าประมาณ (totalTokens) ไปก่อน
+ * หลังย่อหรือล้างแชท แอปยังไม่มีจำนวนจริงจนกว่า Claude จะตอบครั้งถัดไป ใช้ค่าประมาณ (totalTokens) ไปก่อน
  * ไม่รู้จุดนั้น ใช้ % ที่แอปส่งมา
  */
 export function contextPercent(c: ContextInput): number | undefined {

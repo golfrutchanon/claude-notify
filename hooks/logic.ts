@@ -117,7 +117,7 @@ export function statusText(s: Settings): string {
   const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /cv-noti เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
   const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /cv-noti bar เปิด-ปิด`
-  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (เก็บสรุปที่ราว 80% · ถามก่อนแอปย่อแชทเอง) — /cv-noti handoff เปิด-ปิด`
+  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (เก็บสรุปที่ราว 80% · ขึ้นปุ่มล้างแชทก่อนแอปย่อเอง) — /cv-noti handoff เปิด-ปิด`
   return [head, ...rows, bar, handoff].join('\n')
 }
 
@@ -130,7 +130,7 @@ export const HELP = [
   `  จังหวะ: ${PARTS.join(' · ')}`,
   '  /cv-noti bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',
   '  /cv-noti handoff on|off   เปิด-ปิดส่งต่องานเมื่อแชทใกล้เต็ม',
-  '  /cv-noti handoff now   สรุปงานตอนนี้ แล้วถามว่าจะเคลียร์ไหม',
+  '  /cv-noti handoff now   สรุปงานตอนนี้ แล้วขึ้นปุ่มล้างแชท',
 ].join('\n')
 
 // ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { filesSection, firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
+import { filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, marksOf, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -11,12 +11,11 @@ const SUMMARY = '## ค้างอยู่\nเขียนเทสต์\n##
 const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
 
 describe('handoff logic', () => {
-  test('เขียนสรุปที่ 80% แล้วทุก 5% · ถามที่ 90% · กดคุยต่อแล้วถามอีกทีเมื่อเพิ่ม 5%', async () => {
+  test('เขียนสรุปที่ 80% แล้วทุก 5% · % ลดฮวบ = แชทถูกย่อ', async () => {
     const m = { write: 80, offer: 90 }
     expect([79, 80, 95].map(p => shouldWrite(p, 0, m))).toEqual([false, true, true])
     expect([84, 85].map(p => shouldWrite(p, 80, m))).toEqual([false, true])
-    expect([89, 90].map(p => shouldOffer(p, 0, m))).toEqual([false, true])
-    expect([94, 95].map(p => shouldOffer(p, 90, m))).toEqual([false, true])
+    expect([84, 85, 93].map(p => isCompacted(p, 90))).toEqual([true, false, false])
   })
 
   test('ถามก่อนแอปย่อแชทเองเสมอ (จุดย่อวัดจาก Claude Code จริง)', async () => {
@@ -132,7 +131,7 @@ describe('handoff in the chat', () => {
     return { log, state, turn, press, band, clock, ui }
   }
 
-  test('80% เก็บไฟล์เงียบๆ · 90% ถาม · กดแล้วเคลียร์และส่งสรุปต่อ', async ($, on) => {
+  test('80% เก็บไฟล์เงียบๆ · 90% ถาม · กดแล้วล้างแชทและส่งสรุปต่อ', async ($, on) => {
     const c = await chat($, on)
     await c.turn(79)
     expect(c.log.forks).toBe(0)
@@ -147,7 +146,7 @@ describe('handoff in the chat', () => {
     expect(c.log.forks).toBe(1)
     await c.turn(91)
     expect(await c.band()).toContain('91%')
-    // ยังไม่กด = ยังไม่เคลียร์
+    // ยังไม่กด = ยังไม่ล้างแชท
     expect(c.log.did).toEqual([])
     await c.press('handoff-go')
     expect(c.log.did[0]).toBe('/clear')
@@ -158,16 +157,22 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('คุยต่อ: ไม่เคลียร์ และเงียบจนกว่าจะเพิ่มอีก 5% · แชทถูกย่อแล้วเริ่มนับใหม่', async ($, on) => {
+  test('แถบค้างไว้ไม่มีปุ่มปิด: คุยต่อก็ยังอยู่ % ขยับตาม · แชทถูกย่อแล้วหายเอง', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
-    await c.press('handoff-stay')
-    expect(await c.band()).toBeUndefined()
-    await c.turn(93)
-    expect(await c.band()).toBeUndefined()
-    await c.turn(95)
-    expect(await c.band()).toContain('95%')
-    await c.turn(20)
+    // คำว่า "ล้างแชท" ต้องอยู่ทั้งในข้อความและบนปุ่ม และมีปุ่มเดียว
+    expect(await c.band()).toContain('90% · ล้างแชทได้แล้ว')
+    expect((await c.ui.find({ key: 'handoff-go' }))?.text).toContain('ล้างแชท')
+    expect(await c.ui.find({ key: 'handoff-stay' })).toBeUndefined()
+    // ระหว่างที่ Claude กำลังตอบก็ยังอยู่
+    await $.turn.start({ turnId: 'x' } as never)
+    expect(await c.band()).toContain('90%')
+    c.state.percent = 92
+    await c.clock.advance(60_000)
+    expect(await c.band()).toContain('92%')
+    // % ลดฮวบกลางรอบ = แอปย่อแชทเองแล้ว
+    c.state.percent = 20
+    await c.clock.advance(60_000)
     expect(await c.band()).toBeUndefined()
     await c.turn(90)
     expect(await c.band()).toContain('90%')
@@ -175,7 +180,7 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('คุยไปแล้วสรุปเก่า: กดเคลียร์ต้องสรุปใหม่ก่อน', async ($, on) => {
+  test('คุยไปแล้วสรุปเก่า: กดล้างแชทต้องสรุปใหม่ก่อน', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
     await c.turn(91)
@@ -185,12 +190,12 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('สรุปไม่สำเร็จ → ห้ามเคลียร์', async ($, on) => {
+  test('สรุปไม่สำเร็จ → ห้ามล้างแชท', async ($, on) => {
     const c = await chat($, on, { reply: undefined })
     await c.turn(92)
     await c.press('handoff-go')
     expect(c.log.did).toEqual([])
-    expect(c.log.toasts.join()).toContain('ยังไม่เคลียร์')
+    expect(c.log.toasts.join()).toContain('ยังไม่ล้างแชท')
     // แถบยังอยู่ กดใหม่ได้ทันที ไม่ต้องรอรอบหน้า
     expect(await c.band()).toContain('92%')
     c.state.reply = SUMMARY
@@ -199,7 +204,7 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('สรุปขาดขั้นต่อไป → เขียนใหม่ 1 ครั้ง ยังขาดอยู่ห้ามเคลียร์', async ($, on) => {
+  test('สรุปขาดขั้นต่อไป → เขียนใหม่ 1 ครั้ง ยังขาดอยู่ห้ามล้างแชท', async ($, on) => {
     const c = await chat($, on, { reply: 'ทำไปหลายอย่างแล้ว' })
     await c.turn(81)
     expect(c.log.forks).toBe(2)
@@ -223,7 +228,7 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('มีข้อความใหม่แทรกระหว่างสรุป → ห้ามเคลียร์', async ($, on) => {
+  test('มีข้อความใหม่แทรกระหว่างสรุป → ห้ามล้างแชท', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
     await c.turn(91)
@@ -231,10 +236,11 @@ describe('handoff in the chat', () => {
     await c.press('handoff-go')
     expect(c.log.did).toEqual([])
     expect(c.log.toasts.join()).toContain('มีข้อความใหม่')
+    expect(await c.band()).toContain('91%')
     await c.ui.unmount()
   })
 
-  test('เคลียร์แล้วส่งไม่ได้ → วางสรุปในช่องพิมพ์ · เก็บไฟล์ไม่ได้ก็ยังส่งต่อได้', async ($, on) => {
+  test('ล้างแชทแล้วส่งไม่ได้ → วางสรุปในช่องพิมพ์ · เก็บไฟล์ไม่ได้ก็ยังส่งต่อได้', async ($, on) => {
     const c = await chat($, on, { submitFails: true, writeFails: true })
     await c.turn(90)
     await c.press('handoff-go')
@@ -259,7 +265,7 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('เคลียร์แล้วส่งไม่ได้และวางไม่ได้ → แสดงสรุปเต็มในแชทให้คัดลอก', async ($, on) => {
+  test('ล้างแชทแล้วส่งไม่ได้และวางไม่ได้ → แสดงสรุปเต็มในแชทให้คัดลอก', async ($, on) => {
     const c = await chat($, on, { submitFails: true, fillFails: true, writeFails: true })
     await c.turn(90)
     await c.press('handoff-go')
@@ -278,20 +284,30 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('Claude ยังทำงานอยู่ตอนจะเคลียร์ → ไม่เคลียร์ และแถบกลับมาให้กดใหม่', async ($, on) => {
+  test('Claude ยังทำงานอยู่ตอนจะล้างแชท → ไม่ล้างแชท และแถบกลับมาให้กดใหม่', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
     c.state.status = 'busy'
+    const forks = c.log.forks
+    await $.turn.start({ turnId: 'x' } as never)
     await c.press('handoff-go')
     expect(c.log.did).toEqual([])
+    // ไม่เสียโควตาสรุปทิ้งเปล่าๆ
+    expect(c.log.forks).toBe(forks)
     expect(await c.band()).toContain('90%')
+    // Agent ย่อยเริ่มทำงานระหว่างที่กำลังสรุป
+    c.state.status = 'idle'
+    c.state.onFork = async () => { c.state.status = 'busy' }
+    await c.press('handoff-go')
+    expect(c.log.forks).toBe(forks + 1)
+    expect(c.log.did).toEqual([])
     c.state.status = 'idle'
     await c.press('handoff-go')
     expect(c.log.did[0]).toBe('/clear')
     await c.ui.unmount()
   })
 
-  test('กดเคลียร์ระหว่างที่กำลังเขียนสรุปอยู่ → รอสรุปนั้น ไม่ใช่บอกว่าล้มเหลว', async ($, on) => {
+  test('กดล้างแชทระหว่างที่กำลังเขียนสรุปอยู่ → รอสรุปนั้น ไม่ใช่บอกว่าล้มเหลว', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
     // คุยต่อ 1 รอบ สรุปเก่าหมดอายุ แล้วสั่งสรุปใหม่ค้างไว้
@@ -301,7 +317,7 @@ describe('handoff in the chat', () => {
     await $.command.run({ command: 'cv-noti', args: 'handoff now', ...RUN })
     await c.clock.advance(400)
     const before = c.log.forks
-    // ระหว่างเคลียร์ ปุ่มต้องไม่โผล่กลับมาให้กดซ้ำ
+    // ระหว่างล้างแชท ปุ่มต้องไม่โผล่กลับมาให้กดซ้ำ
     let during: string | undefined
     c.state.onClear = async () => { during = await c.band() }
     await c.ui.press({ key: 'handoff-go' })

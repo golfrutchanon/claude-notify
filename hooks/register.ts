@@ -14,8 +14,8 @@
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
 // วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar เปิด-ปิด
 //
-// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดเคลียร์แล้วทำต่อ
-// ไม่เคลียร์เอง · /cv-noti handoff เปิด-ปิด
+// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชทแล้วทำต่อ
+// ไม่ล้างแชทเอง · /cv-noti handoff เปิด-ปิด
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
@@ -24,7 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { GIT_COMMANDS, HANDOFF_PROMPT, filesSection, firstMessage, gitSection, handoffPath, isComplete, isSkipped, marksOf, shouldOffer, shouldWrite, type WorkFile } from './handoff.ts'
+import { GIT_COMMANDS, HANDOFF_PROMPT, filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, isSkipped, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -47,7 +47,7 @@ const quiet = (): undefined => undefined
 let usage: UsageInput | undefined
 let ticker: Timer | undefined
 let watcher: Timer | undefined
-/** จำนวนโทเคนที่เห็นล่าสุด · ว่าง = แชทเพิ่งเริ่ม เพิ่งย่อ หรือเพิ่งเคลียร์ */
+/** จำนวนโทเคนที่เห็นล่าสุด · ว่าง = แชทเพิ่งเริ่ม เพิ่งย่อ หรือเพิ่งล้างแชท */
 let seenTokens: number | undefined
 let isWatching = false
 /** สิ่งที่ช่องขวาล่างวาด · เปลี่ยนค่านี้แล้วแอปวาดใหม่เอง */
@@ -66,9 +66,14 @@ async function paintBar($: EngineInterface): Promise<void> {
 /** อ่านตัวเลขล่าสุดจากแอป (ไม่เสียโทเคน) แล้ววาด · ใช้ตอนเริ่มและทุกนาทีให้เวลารีเซ็ตเดิน */
 async function refreshBar($: EngineInterface): Promise<void> {
   try {
-    if (settings.bar) {
+    const asked = await read($, offer)
+    if (settings.bar || asked) {
       const u = await $.session.usage({ breakdown: 'summary' })
       usage = { contextPercent: contextPercent(u.context), rateLimits: u.rateLimits }
+      // แถบล้างแชทค้างอยู่: ให้ % ตรงกับแถบล่างเสมอ · แชทถูกย่อแล้วก็หายไปเอง
+      const percent = Math.round(usage.contextPercent ?? 0)
+      if (asked?.stage === 'offer' && isCompacted(percent, asked.percent)) await resetHandoff($)
+      else if (percent > 0) await update($, offer, o => (o?.stage === 'offer' ? { ...o, percent } : o))
     }
   } catch {
     // อ่านไม่ได้ ใช้ค่าเดิม
@@ -85,7 +90,6 @@ const offer = atom({ plugin: 'copvang-notify', key: 'handoff' } as const, null)
 /** สรุปล่าสุดของแชทนี้ · ว่าง = ยังไม่มี หรือคุยต่อไปแล้วจนสรุปเก่า */
 let summary: { text: string; path: string | undefined } | undefined
 let savedAt = 0
-let snoozedAt = 0
 let hasBackground = false
 let writing: Promise<typeof summary> | undefined
 /** นับรอบการคุย ใช้ดูว่ามีข้อความใหม่แทรกระหว่างเขียนสรุปไหม */
@@ -94,7 +98,6 @@ let turns = 0
 async function resetHandoff($: EngineInterface): Promise<void> {
   summary = undefined
   savedAt = 0
-  snoozedAt = 0
   await update($, offer, () => null)
 }
 
@@ -214,7 +217,7 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
     const percent = Math.round(contextPercent(context) ?? 0)
     const marks = marksOf(context)
     if (percent < marks.write && !force) return await resetHandoff($)
-    const willOffer = force || shouldOffer(percent, snoozedAt, marks)
+    const willOffer = force || percent >= marks.offer
     if (force || shouldWrite(percent, savedAt, marks)) {
       const made = await writeSummary($)
       if (made) {
@@ -225,7 +228,7 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
         return
       }
     }
-    // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น · กดเคลียร์ไปแล้วระหว่างเขียน: ห้ามถามซ้ำ
+    // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น · กดล้างแชทไปแล้วระหว่างเขียน: ห้ามถามซ้ำ
     if (willOffer && turn === turns)
       await update($, offer, o => (o?.stage === 'working' ? o : { stage: 'offer' as const, percent, hasBackground }))
   } catch {
@@ -233,30 +236,33 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
   }
 }
 
-/** ผู้ใช้กด "เคลียร์แล้วทำต่อ": สรุปให้ทันปัจจุบัน → เคลียร์ → ส่งสรุปเข้าแชทใหม่ */
+/**
+ * มีงานรันอยู่ไหม · คำสั่งล้างแชทจะรอคิวจนว่าง ถ้าสั่งตอนนี้มันจะไปล้างทีหลัง โดยที่คุณอาจพิมพ์คุยไปแล้ว
+ */
+async function isBusy($: EngineInterface): Promise<boolean> {
+  const status = (await $.session.info().catch(quiet))?.state?.status
+  if (status === undefined || status === 'idle') return false
+  $.ui.toast('Claude หรือ Agent ย่อยยังทำงานอยู่ จึงยังไม่ล้างแชท รอจบแล้วกดใหม่')
+  return true
+}
+
+/** ผู้ใช้กด "ล้างแชทแล้วทำต่อ": สรุปให้ทันปัจจุบัน → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
 async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void> {
   const turn = turns
-  let after: Offer | null = null // แถบหลังจบ · ยังไม่ได้เคลียร์ก็ให้กดใหม่ได้
   let message: string | undefined
   let isCleared = false
   try {
+    if (await isBusy($)) return
     const made = summary ?? (await writeSummary($))
     if (!made) {
-      $.ui.toast('⚠️ สรุปงานไม่สำเร็จ จึงยังไม่เคลียร์แชท')
-      after = asked
+      $.ui.toast('⚠️ สรุปงานไม่สำเร็จ จึงยังไม่ล้างแชท')
       return
     }
     if (turn !== turns) {
-      $.ui.toast('มีข้อความใหม่ระหว่างสรุป จึงยังไม่เคลียร์แชท')
+      $.ui.toast('มีข้อความใหม่ระหว่างสรุป จึงยังไม่ล้างแชท')
       return
     }
-    // คำสั่งเคลียร์จะรอจนว่าง: ถ้ายังมีงานรัน มันจะไปเคลียร์ทีหลังโดยที่คุณอาจคุยต่อไปแล้ว
-    const status = (await $.session.info().catch(quiet))?.state?.status
-    if (status !== undefined && status !== 'idle') {
-      $.ui.toast('Claude หรือ Agent ย่อยยังทำงานอยู่ จึงยังไม่เคลียร์แชท รอจบแล้วกดใหม่')
-      after = asked
-      return
-    }
+    if (await isBusy($)) return // เช็กอีกครั้ง เพราะสรุปใช้เวลา
     message = firstMessage(made.text, made.path)
     await $.command.run({ command: 'clear', args: '' })
     isCleared = true
@@ -264,13 +270,14 @@ async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void>
     await $.prompt.submit({ text: message })
   } catch {
     if (isCleared && message) {
-      // แชทเคลียร์แล้วแต่ส่งไม่ได้: วางไว้ในช่องพิมพ์ให้กดส่งเอง
+      // ล้างแชทแล้วแต่ส่งไม่ได้: วางไว้ในช่องพิมพ์ให้กดส่งเอง
       const filled = await $.prompt.fill({ text: message }).catch(() => ({ isFilled: false }))
-      if (filled.isFilled) $.ui.toast('เคลียร์แล้ว สรุปอยู่ในช่องพิมพ์ กดส่งได้เลย')
-      else $.ui.log(`⚠️ เคลียร์แล้วแต่ส่งสรุปเข้าแชทใหม่ไม่ได้ คัดลอกข้อความนี้ไปส่งเอง\n\n${message}`)
-    } else $.ui.toast('⚠️ เคลียร์แชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
+      if (filled.isFilled) $.ui.toast('ล้างแชทแล้ว สรุปอยู่ในช่องพิมพ์ กดส่งได้เลย')
+      else $.ui.log(`⚠️ ล้างแชทแล้วแต่ส่งสรุปเข้าแชทใหม่ไม่ได้ คัดลอกข้อความนี้ไปส่งเอง\n\n${message}`)
+    } else $.ui.toast('⚠️ ล้างแชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
   } finally {
-    await update($, offer, () => (turn === turns ? after : null)).catch(quiet)
+    // ยังไม่ได้ล้างแชท: แถบอยู่ต่อให้กดใหม่ได้
+    await update($, offer, () => (isCleared ? null : asked)).catch(quiet)
   }
 }
 
@@ -286,7 +293,7 @@ async function watchChat($: EngineInterface): Promise<void> {
     if (tokens === seenTokens) return
     seenTokens = tokens
     await refreshBar($)
-    // แชทถูกย่อหรือเคลียร์: สรุปและคำถามเดิมใช้ไม่ได้แล้ว
+    // แชทถูกย่อหรือถูกล้าง: สรุปและแถบเดิมใช้ไม่ได้แล้ว
     if (tokens === undefined && (await read($, offer))?.stage !== 'working') await resetHandoff($)
   } catch {
     // อ่านไม่ได้ รอรอบหน้า
@@ -456,7 +463,7 @@ export const register: Register = on => {
     if (cmd.kind === 'handoffNow') {
       // เริ่มจากตัวตั้งเวลา เพราะคำสั่งต้องจบก่อน
       $.clock.after(300, () => void checkHandoff($, true))
-      return { text: '📝 กำลังสรุปงาน เสร็จแล้วจะถามเหนือช่องพิมพ์ว่าจะเคลียร์แชทไหม' }
+      return { text: '📝 กำลังสรุปงาน เสร็จแล้วปุ่มล้างแชทจะขึ้นเหนือช่องพิมพ์' }
     }
     if (cmd.kind === 'status') return { text: statusText(now) }
     if (cmd.kind === 'help') return { text: HELP }
@@ -475,7 +482,7 @@ export const register: Register = on => {
       if (!s.handoff) await update($, offer, () => null)
       return {
         text: s.handoff
-          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 80% เก็บสรุปเป็นไฟล์ · ใกล้เต็มจะถามว่าจะเคลียร์ไหม'
+          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 80% เก็บสรุปเป็นไฟล์ · ใกล้เต็มจะมีปุ่มล้างแชทขึ้นเหนือช่องพิมพ์'
           : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff เพื่อเปิด',
       }
     }
@@ -529,8 +536,7 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       failRang = false
       turns++
-      summary = undefined
-      await update($, offer, o => (o?.stage === 'offer' ? null : o)).catch(quiet)
+      summary = undefined // คุยต่อแล้วสรุปเก่า · แถบล้างแชทค้างไว้ตามเดิม
     }
     return next(e)
   })
@@ -547,7 +553,7 @@ export const register: Register = on => {
     const o = await read($, offer)
     if (o === null || e.props.hasSurvey) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    if (o.stage === 'working') return Box({ key: 'handoff', children: Text({ children: '📝 กำลังสรุปงานแล้วเคลียร์แชท…' }) })
+    if (o.stage === 'working') return Box({ key: 'handoff', children: Text({ children: '📝 กำลังสรุปงานแล้วล้างแชท…' }) })
     return Box({
       key: 'handoff',
       flexDirection: 'row',
@@ -556,24 +562,16 @@ export const register: Register = on => {
       children: [
         Text({
           children: o.hasBackground
-            ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง เคลียร์แล้วอาจไม่ได้รับแจ้งผล`
-            : `แชทใช้ไป ${o.percent}% · เริ่มแชทใหม่แล้วทำงานต่อไหม`,
+            ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง ล้างแชทแล้วอาจไม่รู้ผล`
+            : `แชทใช้ไป ${o.percent}% · ล้างแชทได้แล้ว`,
         }),
         Button({
           key: 'handoff-go',
-          label: 'เคลียร์แล้วทำต่อ',
+          label: 'ล้างแชทแล้วทำต่อ',
           variant: 'primary',
           onPress: async () => {
             await update($, offer, () => ({ ...o, stage: 'working' as const }))
             $.clock.after(50, () => void clearAndContinue($, o))
-          },
-        }),
-        Button({
-          key: 'handoff-stay',
-          label: 'คุยต่อ',
-          onPress: async () => {
-            snoozedAt = o.percent
-            await update($, offer, () => null)
           },
         }),
       ],

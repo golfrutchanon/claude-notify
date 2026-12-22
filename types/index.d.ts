@@ -4,7 +4,7 @@ declare module 'claude-code' {
   interface PluginState {
     'copvang-notify': {
       meters: { name: string; percent: number; lit: number; level: 'normal' | 'warning' | 'critical'; reset?: string }[]
-      /** null = ไม่ขึ้นแถบ · offer = รอผู้ใช้เลือก · working = กำลังสรุปแล้วเคลียร์ */
+      /** null = ไม่ขึ้นแถบ · offer = รอผู้ใช้เลือก · working = กำลังสรุปแล้วล้างแชท */
       handoff: { stage: 'offer' | 'working'; percent: number; hasBackground: boolean } | null
     }
   }

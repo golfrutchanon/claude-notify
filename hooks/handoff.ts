@@ -1,10 +1,10 @@
 // copvang-notify — ส่งต่องานเมื่อแชทใกล้เต็ม (การตัดสินใจล้วนๆ ไม่แตะ $)
 //
 // ราว 80%  เขียนสรุปงานเก็บเป็นไฟล์เงียบๆ แล้วเขียนทับใหม่ทุก 5%
-// ราว 90%  ขึ้นแถบเหนือช่องพิมพ์ ให้เลือก "เคลียร์แล้วทำต่อ" หรือ "คุยต่อ"
+// ราว 90%  ขึ้นแถบเหนือช่องพิมพ์ ให้กด "ล้างแชทแล้วทำต่อ" · ค้างไว้จนกว่าจะกด หรือแอปย่อแชทเอง
 // แอปย่อแชทเองก่อนถึง 90% ในแชทที่เพดานเล็ก (วัดจริง 2026-12-22: เพดาน 200K ย่อที่ 83.5% · 300K ที่ 89% · 400K ที่ 91.8%)
 // จึงเลื่อนทั้งสองจุดลงมาให้ถามก่อนแอปย่ออย่างน้อย 5% เสมอ
-// ไม่เคลียร์เองเด็ดขาด: ต้องมีคนกดปุ่ม และต้องมีสรุปอยู่ในมือก่อน
+// ไม่ล้างแชทเองเด็ดขาด: ต้องมีคนกดปุ่ม และต้องมีสรุปอยู่ในมือก่อน
 
 import type { ContextInput } from './usage.ts'
 
@@ -30,10 +30,8 @@ export function shouldWrite(percent: number, savedAt: number, marks: Marks): boo
   return percent >= marks.write && (savedAt === 0 || percent >= savedAt + WRITE_EVERY)
 }
 
-/** ถึงเวลาถามว่าจะเคลียร์ไหม · snoozedAt = % ตอนกด "คุยต่อ" (0 = ยังไม่เคยกด) */
-export function shouldOffer(percent: number, snoozedAt: number, marks: Marks): boolean {
-  return percent >= marks.offer && (snoozedAt === 0 || percent >= snoozedAt + WRITE_EVERY)
-}
+/** % ลดเกินนี้ = แชทถูกย่อไปแล้ว (แชทเดิมมีแต่โตขึ้น) */
+export const isCompacted = (percent: number, before: number): boolean => percent < before - MARGIN
 
 /** หัวข้อที่ขาดไม่ได้: ไม่มีสองข้อนี้ แชทใหม่ไม่รู้ว่าต้องทำอะไรต่อ */
 const REQUIRED = ['ค้างอยู่', 'ขั้นต่อไป'] as const
@@ -128,7 +126,7 @@ export function filesSection(files: readonly WorkFile[], now: number): string {
 /** ข้อความแรกของแชทใหม่ */
 export function firstMessage(summary: string, path: string | undefined): string {
   return [
-    `สรุปส่งต่อจากแชทก่อนหน้า (ผู้ใช้กดปุ่มเคลียร์แล้วทำต่อ)${path ? ` · ไฟล์เก็บไว้ที่ ${path}` : ''}`,
+    `สรุปส่งต่อจากแชทก่อนหน้า (ผู้ใช้กดปุ่มล้างแชทแล้วทำต่อ)${path ? ` · ไฟล์เก็บไว้ที่ ${path}` : ''}`,
     summary.trim(),
     'เปิดไฟล์ในหัวข้อ "เปิดอ่านก่อนเริ่ม" แล้วทำต่อจาก "ขั้นต่อไป" ข้อแรกได้เลย · ข้อที่ขึ้นต้นด้วย [รอผู้ใช้] ให้ถามแล้วรอ ห้ามทำเอง · สรุปอาจเก่ากว่าไฟล์จริง ตรวจก่อนแก้ · อย่าถามซ้ำเรื่องที่ตัดสินใจไปแล้ว',
   ].join('\n\n')
