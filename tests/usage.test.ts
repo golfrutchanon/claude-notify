@@ -55,9 +55,9 @@ describe('usage line', () => {
         { kind: 'five_hour', percentUsed: 10.4, resetsAt: iso(NOW + 5 * HOUR + 10 * 60_000) },
       ],
     }, NOW)
-    expect(usageLine(list)).toBe('CW 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชม')
+    expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชม')
     expect(list.map(m => m.warn)).toEqual([false, false, true])
-    expect(list[0]).toEqual({ name: 'CW', percent: 47, lit: 1, warn: false })
+    expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, warn: false })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
   })
 
@@ -101,7 +101,7 @@ describe('usage bar in the footer', () => {
       const line = async () => (await ui.find({ key: 'usage' }))?.text
 
       // ชื่อนำหน้า % · เวลาสั้น ไม่มีคำว่า "อีก" · ไม่ใช้บรรทัดสถานะ (ที่มีชื่อมอสนำหน้า) แล้ว
-      expect(await line()).toContain('CW')
+      expect(await line()).toContain('แชท')
       expect(await line()).toContain('47%')
       expect(await line()).toContain('10% 2ชม')
       expect(await line()).toContain('41% 4วัน')
