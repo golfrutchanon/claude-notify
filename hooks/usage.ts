@@ -50,6 +50,18 @@ export function countdown(ms: number): string {
   return `${totalMin}น`
 }
 
+/** เวลาแบบเต็มของช่องสุดท้าย: 1วัน 23ชั่วโมง 32นาที ก่อนรีเซ็ตสัปดาห์ */
+export function longCountdown(ms: number, kind: string): string {
+  if (!Number.isFinite(ms) || ms < 60_000) return countdown(ms)
+  const totalMin = Math.floor(ms / 60_000)
+  const days = Math.floor(totalMin / 1440)
+  const hours = Math.floor((totalMin % 1440) / 60)
+  const mins = totalMin % 60
+  const time = [days && `${days}วัน`, hours && `${hours}ชั่วโมง`, mins && `${mins}นาที`].filter(Boolean).join(' ')
+  const name = limitName(kind)
+  return `${time} ก่อนรีเซ็ต${name === '7D' ? 'สัปดาห์' : name === '5H' ? ' 5 ชั่วโมง' : name}`
+}
+
 /** ชื่อของแต่ละช่วงโควตา · ชนิดที่ไม่รู้จักใช้ชื่อเดิม */
 export function limitName(kind: string): string {
   const k = kind.toLowerCase()
@@ -81,11 +93,14 @@ export function meters(u: UsageInput, now: number): Meter[] {
   if (typeof u.contextPercent === 'number' && Number.isFinite(u.contextPercent)) {
     out.push(meter('แชท', u.contextPercent))
   }
-  const limits = [...u.rateLimits].sort((a, b) => ORDER(a.kind) - ORDER(b.kind))
-  for (const l of limits) {
-    if (!Number.isFinite(l.percentUsed)) continue
+  const limits = u.rateLimits
+    .filter(l => Number.isFinite(l.percentUsed))
+    .sort((a, b) => ORDER(a.kind) - ORDER(b.kind))
+  // ช่องสุดท้ายใช้เวลาแบบเต็ม: แอปตัดท้ายเป็น … และกล่องตอนชี้เมาส์โชว์ข้อความทั้งช่อง จึงห้ามใส่ข้อมูลซ้ำ
+  for (const [i, l] of limits.entries()) {
+    const text = (ms: number) => (i === limits.length - 1 ? longCountdown(ms, l.kind) : countdown(ms))
     const at = l.resetsAt === undefined ? NaN : Date.parse(l.resetsAt)
-    out.push(meter(limitName(l.kind), l.percentUsed, Number.isNaN(at) ? undefined : countdown(at - now)))
+    out.push(meter(limitName(l.kind), l.percentUsed, Number.isNaN(at) ? undefined : text(at - now)))
   }
   return out
 }
