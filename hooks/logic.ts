@@ -103,7 +103,7 @@ export function apply(s: Settings, c: Command): Settings {
 export function statusText(s: Settings): string {
   const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /notify เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
-  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /notify bar เปิด-ปิด`
+  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7DAY) — /notify bar เปิด-ปิด`
   return [head, ...rows, bar].join('\n')
 }
 
@@ -114,7 +114,7 @@ export const HELP = [
   '  /notify status       ดูว่าจังหวะไหนเปิดอยู่',
   '  /notify <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /notify fail off · /notify done on',
   `  จังหวะ: ${PARTS.join(' · ')}`,
-  '  /notify bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',
+  '  /notify bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7DAY) ที่แถบล่าง',
 ].join('\n')
 
 // ---------------------------------------------------------------------------
