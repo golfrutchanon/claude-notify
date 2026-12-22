@@ -38,14 +38,14 @@ export function litCells(percent: number): number {
   return Math.round((p / 100) * CELLS)
 }
 
-/** เวลาก่อนรีเซ็ต: 2วัน 3ชม · 5ชม · 42น · <1น (ปัดลง) */
+/** เวลาก่อนรีเซ็ต: 2วัน 3ชม · 2วัน (ไม่มีชั่วโมงเหลือก็ตัด 0ชม ออก) · 5ชม · 42น · <1น */
 export function countdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return 'กำลังรีเซ็ต'
   const totalMin = Math.floor(ms / 60_000)
   if (totalMin < 1) return '<1น'
   const days = Math.floor(totalMin / 1440)
   const hours = Math.floor((totalMin % 1440) / 60)
-  if (days > 0) return `${days}วัน ${hours}ชม`
+  if (days > 0) return hours > 0 ? `${days}วัน ${hours}ชม` : `${days}วัน`
   if (hours > 0) return `${hours}ชม`
   return `${totalMin}น`
 }

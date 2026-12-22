@@ -26,6 +26,7 @@ describe('usage line', () => {
   test('เวลาก่อนรีเซ็ต สั้นหน่วยเดียว ไม่มีคำว่า "อีก"', async () => {
     expect(countdown(5 * HOUR + 10 * 60_000 + 59_000)).toBe('5ชม')
     expect(countdown((2 * 24 + 1) * HOUR + 5 * 60_000)).toBe('2วัน 1ชม')
+    expect(countdown(2 * 24 * HOUR)).toBe('2วัน')
     expect(countdown(42 * 60_000)).toBe('42น')
     expect(countdown(30_000)).toBe('<1น')
     expect(countdown(0)).toBe('กำลังรีเซ็ต')
