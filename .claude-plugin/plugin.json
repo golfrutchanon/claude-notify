@@ -1,6 +1,6 @@
 {
   "name": "copvang-notify",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "เสียงแจ้งเตือนสไตล์ก๊อปวาง: Glass ×4 + Hero เมื่อ Claude ตอบจบ ถามคำถาม หรือขออนุญาต · ตุ๊บเมื่อคำสั่งล้มเหลว · ใช้เสียงในเครื่อง · แถบ usage แชท/5 ชม./สัปดาห์ ที่แถบล่าง · ใช้ได้ในแอป Claude Desktop · /notify",
   "author": {
     "name": "Copvang"
@@ -13,5 +13,6 @@
     "mod",
     "desktop"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "types": "./types/index.d.ts"
 }

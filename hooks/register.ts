@@ -11,8 +11,9 @@
 // (Mac /System/Library/Sounds · Windows C:\Windows\Media) แล้วเล่นผ่าน $.audio.play
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
 //
-// แถบ usage (v0.3.0): % ที่ใช้ไปของแชท · โควตา 5 ชม. · โควตาสัปดาห์ พร้อมเวลารีเซ็ต
-// แสดงเป็นบรรทัดสถานะที่แถบล่างของแอป (ข้าง loop-detective) · /notify bar เปิด-ปิด
+// แถบ usage (v0.4.0): % ที่ใช้ไปของแชท · โควตา 5 ชม. · โควตาสัปดาห์ พร้อมเวลารีเซ็ต
+// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /notify bar เปิด-ปิด
+import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import {
@@ -22,8 +23,8 @@ import {
 import type { Part, Settings, Tone } from './logic.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
-import { usageLine } from './usage.ts'
-import type { UsageInput } from './usage.ts'
+import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
+import type { Meter, UsageInput } from './usage.ts'
 
 // ความจำของ session นี้ (เริ่มใหม่ทุก session.start และหลัง reload)
 let settings: Settings = DEFAULTS
@@ -41,12 +42,14 @@ const quiet = (): undefined => undefined
 
 let usage: UsageInput | undefined
 let ticker: Timer | undefined
+/** สิ่งที่ช่องขวาล่างวาด · เปลี่ยนค่านี้แล้วแอปวาดใหม่เอง */
+const shown = atom({ plugin: 'copvang-notify', key: 'meters' } as const, [] as Meter[])
 
-/** วาดแถบใหม่จากค่าล่าสุด · ปิดอยู่หรือยังไม่มีข้อมูล = ล้างแถบ */
+/** คำนวณช่องใหม่จากค่าล่าสุด · ปิดอยู่หรือยังไม่มีข้อมูล = ว่าง (ช่องขวาล่างกลับเป็นของแอป) */
 async function paintBar($: EngineInterface): Promise<void> {
   try {
-    const text = settings.bar && usage ? usageLine(usage, await $.clock.now()) : undefined
-    $.ui.status(text)
+    const next = settings.bar && usage ? meters(usage, await $.clock.now()) : []
+    await update($, shown, () => next)
   } catch {
     // แถบต้องไม่ทำให้งานของ Claude สะดุด
   }
@@ -56,8 +59,8 @@ async function paintBar($: EngineInterface): Promise<void> {
 async function refreshBar($: EngineInterface): Promise<void> {
   try {
     if (settings.bar) {
-      const u = await $.session.usage()
-      usage = { contextPercent: u.context.percent, rateLimits: u.rateLimits }
+      const u = await $.session.usage({ breakdown: 'summary' })
+      usage = { contextPercent: contextPercent(u.context), rateLimits: u.rateLimits }
     }
   } catch {
     // อ่านไม่ได้ ใช้ค่าเดิม
@@ -246,9 +249,46 @@ export const register: Register = on => {
   // ตัวเลข usage ขยับ (หลังแต่ละรอบ หรือโควตาขยับ 1%): วาดแถบใหม่
   on('session.measure', async ($, e, next) => {
     const result = await next(e)
-    usage = { contextPercent: e.context.percent, rateLimits: e.rateLimits }
+    usage = { contextPercent: contextPercent(e.context), rateLimits: e.rateLimits }
     await paintBar($)
     return result
+  })
+
+  // ช่องขวาล่างข้างชื่อโมเดล: ชื่อ · แถบ ━ สีฟ้า/เทา (90% ขึ้นไปสีแดง) · % ตัวหนา · เวลารีเซ็ต
+  // ช่องนี้วาดได้แค่ตัวหนังสือ จึงใช้ตัวอักษรแทนกราฟิก · ป้ายเดิมของแอปต่อท้ายไว้เหมือนเดิม
+  on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
+    const list = await read($, shown)
+    const engine = await next(e)
+    if (list.length === 0) return engine
+    const { Box, Text } = $.ui.resolve(e)
+    return Box({
+      flexDirection: 'row',
+      gap: 'md',
+      alignItems: 'center',
+      children: [
+        ...list.map(m => {
+          const color = m.warn ? COLOR.warn : COLOR.used
+          return Box({
+            key: `usage-${m.name}`,
+            flexDirection: 'row',
+            gap: 'xs',
+            alignItems: 'center',
+            children: [
+              Text({ children: m.name }),
+              Text({
+                children: [
+                  Text({ color, children: BAR.repeat(m.lit) }),
+                  Text({ color: COLOR.rest, children: BAR.repeat(CELLS - m.lit) }),
+                ],
+              }),
+              Text({ bold: true, color, children: `${m.percent}%` }),
+              m.reset ? Text({ children: m.reset }) : null,
+            ],
+          })
+        }),
+        engine,
+      ],
+    })
   })
 
   // รอบใหม่ของการคุย (ไม่ใช่ Agent ย่อย): เสียงล้มเหลวกลับมาดังได้อีก 1 ครั้ง
