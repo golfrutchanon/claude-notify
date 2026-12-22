@@ -50,16 +50,16 @@ export function countdown(ms: number): string {
   return `${totalMin}น`
 }
 
-/** เวลาแบบเต็มของช่องสุดท้าย: 1วัน 23ชั่วโมง 32นาที ก่อนรีเซ็ตสัปดาห์ */
+/** เวลาแบบเต็มของช่องสุดท้าย: รีเซ็ตสัปดาห์ใน 1 วัน 23 ชั่วโมง 32 นาที */
 export function longCountdown(ms: number, kind: string): string {
   if (!Number.isFinite(ms) || ms < 60_000) return countdown(ms)
   const totalMin = Math.floor(ms / 60_000)
   const days = Math.floor(totalMin / 1440)
   const hours = Math.floor((totalMin % 1440) / 60)
   const mins = totalMin % 60
-  const time = [days && `${days}วัน`, hours && `${hours}ชั่วโมง`, mins && `${mins}นาที`].filter(Boolean).join(' ')
+  const time = [days && `${days} วัน`, hours && `${hours} ชั่วโมง`, mins && `${mins} นาที`].filter(Boolean).join(' ')
   const name = limitName(kind)
-  return `${time} ก่อนรีเซ็ต${name === '7D' ? 'สัปดาห์' : name === '5H' ? ' 5 ชั่วโมง' : name}`
+  return `รีเซ็ต${name === '7D' ? 'สัปดาห์' : name === '5H' ? 'รอบ 5 ชั่วโมง ' : name}ใน ${time}`
 }
 
 /** ชื่อของแต่ละช่วงโควตา · ชนิดที่ไม่รู้จักใช้ชื่อเดิม */
