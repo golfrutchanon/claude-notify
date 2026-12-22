@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { firstMessage, gitSection, handoffPath, isComplete, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
+import { firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -12,10 +12,23 @@ const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, c
 
 describe('handoff logic', () => {
   test('เขียนสรุปที่ 80% แล้วทุก 5% · ถามที่ 90% · กดคุยต่อแล้วถามอีกทีเมื่อเพิ่ม 5%', async () => {
-    expect([79, 80, 95].map(p => shouldWrite(p, 0))).toEqual([false, true, true])
-    expect([84, 85].map(p => shouldWrite(p, 80))).toEqual([false, true])
-    expect([89, 90].map(p => shouldOffer(p, 0))).toEqual([false, true])
-    expect([94, 95].map(p => shouldOffer(p, 90))).toEqual([false, true])
+    const m = { write: 80, offer: 90 }
+    expect([79, 80, 95].map(p => shouldWrite(p, 0, m))).toEqual([false, true, true])
+    expect([84, 85].map(p => shouldWrite(p, 80, m))).toEqual([false, true])
+    expect([89, 90].map(p => shouldOffer(p, 0, m))).toEqual([false, true])
+    expect([94, 95].map(p => shouldOffer(p, 90, m))).toEqual([false, true])
+  })
+
+  test('ถามก่อนแอปย่อแชทเองเสมอ (จุดย่อวัดจาก Claude Code จริง)', async () => {
+    const at = (rawMaxTokens: number, autoCompactThreshold?: number) =>
+      marksOf({ window: 1_000_000, breakdown: { rawMaxTokens, autoCompactThreshold } })
+    expect(at(1_000_000, 967_000)).toEqual({ write: 80, offer: 90 })
+    expect(at(400_000, 367_000)).toEqual({ write: 80, offer: 86 })
+    expect(at(300_000, 267_000)).toEqual({ write: 79, offer: 84 })
+    expect(at(200_000, 167_000)).toEqual({ write: 73, offer: 78 })
+    // ปิดการย่อเอง หรือไม่รู้จุดย่อ
+    expect(at(1_000_000)).toEqual({ write: 80, offer: 90 })
+    expect(marksOf({ window: 200_000 })).toEqual({ write: 80, offer: 90 })
   })
 
   test('ไฟล์อยู่นอกโปรเจกต์ แยกตามแชท ใช้ได้ทั้ง Mac และ Windows', async () => {
@@ -27,7 +40,7 @@ describe('handoff logic', () => {
     expect(firstMessage('  สรุป ', undefined)).not.toContain('ไฟล์เก็บไว้')
   })
 
-  test('คำสั่ง /notify handoff และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
+  test('คำสั่ง /cv-noti handoff และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
     expect(parseCommand('handoff')).toEqual({ kind: 'handoff' })
     expect(parseCommand('ส่งต่อ ปิด')).toEqual({ kind: 'handoff', value: false })
     expect(parseCommand('handoff now')).toEqual({ kind: 'handoffNow' })
@@ -38,24 +51,35 @@ describe('handoff logic', () => {
 
 describe('handoff in the chat', () => {
   /** แชทจำลอง: ปรับ % ได้ และจดทุกอย่างที่มอสสั่งแอป */
-  async function chat($: any, on: any, o: { reply?: string; submitFails?: boolean; writeFails?: boolean } = {}) {
+  async function chat($: any, on: any, o: { reply?: string; submitFails?: boolean; fillFails?: boolean; writeFails?: boolean; compactAt?: number; env?: Record<string, string> } = {}) {
     const clock = mock.clock(on, { now: NOW })
     mock.store(on, {})
-    const log = { did: [] as string[], toasts: [] as string[], files: {} as Record<string, string>, forks: 0 }
-    const state = { percent: 10, reply: 'reply' in o ? o.reply : SUMMARY, tokens: undefined as number | undefined, onFork: async () => {} }
+    const log = { did: [] as string[], toasts: [] as string[], lines: [] as string[], files: {} as Record<string, string>, forks: 0 }
+    const state = { percent: 10, reply: 'reply' in o ? o.reply : SUMMARY, tokens: undefined as number | undefined, status: 'idle', onFork: async () => {}, onClear: async () => {} }
     on('fs.exists', () => ({ value: false }))
     on('fs.write', (_: any, e: any) => {
       if (o.writeFails) throw new Error('EACCES')
       log.files[e.path] = e.data ?? e.text ?? e.content
       return { value: undefined }
     })
-    on('env.get', (_: any, e: any) => ({ value: e.name === 'HOME' ? '/Users/a' : undefined }))
+    on('env.get', (_: any, e: any) => ({ value: (o.env ?? { HOME: '/Users/a' })[e.name] }))
+    on('session.info', () => ({ value: { transcriptPath: '', platform: 'macos', state: { status: state.status } } }) as never)
+    on('ui.log', (_: any, e: any) => { log.lines.push(e.text); return { value: undefined } })
     on('session.root', () => ({ value: '/w' }))
     on('session.id', () => ({ value: '12345678-aaaa' }))
     on('session.start', (_: any, e: any) => ({ cwd: e.cwd }))
     on('command.register', (_: any, e: any) => ({ value: { command: e.name } }))
-    on('session.usage', () => ({
-      value: { startedAt: NOW, context: { window: 200_000, percent: state.percent, tokens: state.tokens }, rateLimits: [] },
+    on('session.usage', (_: any, e: any) => ({
+      value: {
+        startedAt: NOW,
+        context: {
+          window: 200_000,
+          percent: state.percent,
+          tokens: state.tokens,
+          ...(o.compactAt && e.breakdown ? { breakdown: { rawMaxTokens: 200_000, totalTokens: state.percent * 2000, autoCompactThreshold: o.compactAt } } : {}),
+        },
+        rateLimits: [],
+      } as never,
     }))
     on('model.fork', async () => {
       log.forks++
@@ -72,13 +96,13 @@ describe('handoff in the chat', () => {
     on('ui.toast', (_: any, e: any) => { log.toasts.push(e.text); return { value: undefined } })
     on('turn.start', (_: any, e: any) => ({ turnId: e.turnId }))
     on('turn.complete', (_: any, e: any) => ({ text: e.answer }))
-    on('command.run', (_: any, e: any) => { log.did.push(`/${e.command}`); return {} })
+    on('command.run', async (_: any, e: any) => { log.did.push(`/${e.command}`); await state.onClear(); return {} })
     on('prompt.submit', (_: any, e: any) => {
       if (o.submitFails) throw new Error('busy')
       log.did.push(`submit:${e.text}`)
       return { text: e.text }
     })
-    on('prompt.fill', (_: any, e: any) => { log.did.push(`fill:${e.text}`); return { isFilled: true } })
+    on('prompt.fill', (_: any, e: any) => { log.did.push(`fill:${e.text}`); return { isFilled: !o.fillFails } })
 
     await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' })
     await clock.settle()
@@ -157,6 +181,11 @@ describe('handoff in the chat', () => {
     await c.press('handoff-go')
     expect(c.log.did).toEqual([])
     expect(c.log.toasts.join()).toContain('ยังไม่เคลียร์')
+    // แถบยังอยู่ กดใหม่ได้ทันที ไม่ต้องรอรอบหน้า
+    expect(await c.band()).toContain('92%')
+    c.state.reply = SUMMARY
+    await c.press('handoff-go')
+    expect(c.log.did[0]).toBe('/clear')
     await c.ui.unmount()
   })
 
@@ -208,15 +237,81 @@ describe('handoff in the chat', () => {
     const c = await chat($, on)
     await c.turn(95, { agentId: 'sub' })
     expect(c.log.forks).toBe(0)
-    await $.command.run({ command: 'notify', args: 'handoff off', ...RUN })
+    await $.command.run({ command: 'cv-noti', args: 'handoff off', ...RUN })
     await c.turn(95)
     expect(c.log.forks).toBe(0)
     c.state.percent = 30
-    await $.command.run({ command: 'notify', args: 'handoff now', ...RUN })
+    await $.command.run({ command: 'cv-noti', args: 'handoff now', ...RUN })
     await c.clock.advance(400)
     await c.clock.settle()
     expect(await c.band()).toContain('30%')
     expect(c.log.did).toEqual([])
+    await c.ui.unmount()
+  })
+
+  test('เคลียร์แล้วส่งไม่ได้และวางไม่ได้ → แสดงสรุปเต็มในแชทให้คัดลอก', async ($, on) => {
+    const c = await chat($, on, { submitFails: true, fillFails: true, writeFails: true })
+    await c.turn(90)
+    await c.press('handoff-go')
+    expect(c.log.did[0]).toBe('/clear')
+    expect(c.log.lines.join()).toContain('1. รันเทสต์')
+    await c.ui.unmount()
+  })
+
+  test('เพดานแชทเล็ก: ถามก่อนแอปย่อเอง ไม่รอถึง 90%', async ($, on) => {
+    const c = await chat($, on, { compactAt: 167_000 })
+    await c.turn(74)
+    expect(c.log.files[FILE]).toContain('ขั้นต่อไป')
+    expect(await c.band()).toBeUndefined()
+    await c.turn(79)
+    expect(await c.band()).toContain('79%')
+    await c.ui.unmount()
+  })
+
+  test('Claude ยังทำงานอยู่ตอนจะเคลียร์ → ไม่เคลียร์ และแถบกลับมาให้กดใหม่', async ($, on) => {
+    const c = await chat($, on)
+    await c.turn(90)
+    c.state.status = 'busy'
+    await c.press('handoff-go')
+    expect(c.log.did).toEqual([])
+    expect(await c.band()).toContain('90%')
+    c.state.status = 'idle'
+    await c.press('handoff-go')
+    expect(c.log.did[0]).toBe('/clear')
+    await c.ui.unmount()
+  })
+
+  test('กดเคลียร์ระหว่างที่กำลังเขียนสรุปอยู่ → รอสรุปนั้น ไม่ใช่บอกว่าล้มเหลว', async ($, on) => {
+    const c = await chat($, on)
+    await c.turn(90)
+    // คุยต่อ 1 รอบ สรุปเก่าหมดอายุ แล้วสั่งสรุปใหม่ค้างไว้
+    await c.turn(91)
+    let finish = () => {}
+    c.state.onFork = () => new Promise<void>(r => { finish = r })
+    await $.command.run({ command: 'cv-noti', args: 'handoff now', ...RUN })
+    await c.clock.advance(400)
+    const before = c.log.forks
+    // ระหว่างเคลียร์ ปุ่มต้องไม่โผล่กลับมาให้กดซ้ำ
+    let during: string | undefined
+    c.state.onClear = async () => { during = await c.band() }
+    await c.ui.press({ key: 'handoff-go' })
+    await c.clock.advance(100)
+    expect(c.log.did).toEqual([])
+    finish()
+    await c.clock.settle()
+    expect(c.log.forks).toBe(before)
+    expect(during).toContain('กำลังสรุปงาน')
+    expect(c.log.did.filter(d => d === '/clear')).toEqual(['/clear'])
+    expect(c.log.toasts.join()).not.toContain('ไม่สำเร็จ')
+    expect(await c.band()).toBeUndefined()
+    await c.ui.unmount()
+  })
+
+  test('Windows: เก็บไฟล์ใต้ USERPROFILE แม้มี HOME แบบ Git Bash', async ($, on) => {
+    const c = await chat($, on, { env: { HOME: '/c/Users/a', USERPROFILE: 'C:\\Users\\a' } })
+    await c.turn(81)
+    // เทสต์บน Mac เติมโฟลเดอร์ปัจจุบันนำหน้า path แบบ Windows จึงดูแค่ส่วนท้าย
+    expect(Object.keys(c.log.files).join()).toMatch(/C:\\Users\\a\\\.claude\\handoffs\\w-12345678\.md$/)
     await c.ui.unmount()
   })
 

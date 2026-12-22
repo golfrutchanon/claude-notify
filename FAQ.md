@@ -2,6 +2,8 @@
 
 **ติดตั้งยังไง?** `/plugin marketplace add golfrutchanon/claude-notify` แล้ว `/plugin install copvang-notify@claude-notify` แล้ว `/reload-plugins`
 
-**ลองฟังเสียง?** `/notify test`
+**ลองฟังเสียง?** `/cv-noti test`
 
-**ทำไมตอบจบแล้วไม่ดัง?** มีงานเบื้องหลังหรือ /loop ค้าง หรือปิดเสียงไว้ (`/notify status`)
+**ทำไมตอบจบแล้วไม่ดัง?** มีงานเบื้องหลังหรือ /loop ค้าง หรือปิดเสียงไว้ (`/cv-noti status`)
+
+**ทำไมคำสั่งเป็น `/cv-noti` ไม่ใช่ `/notify` หรือ `/copvang-…`?** มีชื่อแบรนด์ (CV) ติดไปด้วย และไม่ปนกับสกิลของเจ้าของที่ขึ้นต้น `copvang-` ทั้งหมด · ตั้งแต่ 0.5.0 `/notify` ใช้ไม่ได้แล้ว

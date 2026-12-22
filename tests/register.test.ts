@@ -56,7 +56,7 @@ describe('sound', () => {
 })
 
 describe('logic', () => {
-  test('คำสั่ง /notify ภาษาไทยและอังกฤษ', async () => {
+  test('คำสั่ง /cv-noti ภาษาไทยและอังกฤษ', async () => {
     expect(parseCommand('')).toEqual({ kind: 'toggle' })
     expect(parseCommand('test')).toEqual({ kind: 'test' })
     expect(parseCommand('fail off')).toEqual({ kind: 'part', part: 'fail', value: false })
@@ -77,7 +77,7 @@ describe('logic', () => {
 })
 
 describe('register', () => {
-  test('แต่ละจังหวะดังถูกเสียง ถูกเงื่อนไข และ /notify เปิด-ปิดได้', async ($, on) => {
+  test('แต่ละจังหวะดังถูกเสียง ถูกเงื่อนไข และ /cv-noti เปิด-ปิดได้', async ($, on) => {
     const clock = mock.clock(on, { now: 1_000_000 })
     mock.store(on, {})
     const played: string[] = []
@@ -133,21 +133,21 @@ describe('register', () => {
     expect(played).toHaveLength(3)
 
     // Agent ย่อยเสร็จ ไม่มีเสียงแล้ว (ตัดออก 0.2.0)
-    expect((await $.command.run({ command: 'notify', args: 'agent on', ...RUN })).text).toContain('ไม่รู้จัก')
+    expect((await $.command.run({ command: 'cv-noti', args: 'agent on', ...RUN })).text).toContain('ไม่รู้จัก')
 
-    // /notify ปิดทั้งหมด → เงียบ
-    const off = await $.command.run({ command: 'notify', args: '', ...RUN })
+    // /cv-noti ปิดทั้งหมด → เงียบ
+    const off = await $.command.run({ command: 'cv-noti', args: '', ...RUN })
     expect(off.text).toContain('ปิด')
     await clock.advance(60_000)
     await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
     await clock.settle()
     expect(played).toHaveLength(3)
 
-    const status = await $.command.run({ command: 'notify', args: 'status', ...RUN })
+    const status = await $.command.run({ command: 'cv-noti', args: 'status', ...RUN })
     expect(status.text).toContain('ปิดทั้งหมด')
 
-    // /notify test ดังแม้ปิดอยู่: เสียงหลัก + 4 เสียงสั้น
-    const t = await $.command.run({ command: 'notify', args: 'test', ...RUN })
+    // /cv-noti test ดังแม้ปิดอยู่: เสียงหลัก + 4 เสียงสั้น
+    const t = await $.command.run({ command: 'cv-noti', args: 'test', ...RUN })
     expect(t.text).toContain('ลำดับ')
     await clock.advance(20_000)
     await clock.settle()
@@ -186,7 +186,7 @@ describe('register', () => {
 
     await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/w' })
     await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })
-    const t = await $.command.run({ command: 'notify', args: 'test', ...RUN })
+    const t = await $.command.run({ command: 'cv-noti', args: 'test', ...RUN })
     expect(t.text).toContain('🔊')
     await clock.advance(20_000)
     await clock.settle()

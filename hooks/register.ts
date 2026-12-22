@@ -12,10 +12,10 @@
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
 //
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
-// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /notify bar เปิด-ปิด
+// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar เปิด-ปิด
 //
-// ส่งต่องาน: แชทถึง 80% เขียนสรุปเก็บเป็นไฟล์ · ถึง 90% ขึ้นแถบเหนือช่องพิมพ์ให้กดเคลียร์แล้วทำต่อ
-// ไม่เคลียร์เอง · /notify handoff เปิด-ปิด
+// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดเคลียร์แล้วทำต่อ
+// ไม่เคลียร์เอง · /cv-noti handoff เปิด-ปิด
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
@@ -24,7 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { GIT_COMMANDS, HANDOFF_PROMPT, WRITE_AT, firstMessage, gitSection, handoffPath, isComplete, shouldOffer, shouldWrite } from './handoff.ts'
+import { GIT_COMMANDS, HANDOFF_PROMPT, firstMessage, gitSection, handoffPath, isComplete, marksOf, shouldOffer, shouldWrite } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -79,6 +79,7 @@ async function refreshBar($: EngineInterface): Promise<void> {
 // ---------------------------------------------------------------------------
 // ส่งต่องานเมื่อแชทใกล้เต็ม
 
+type Offer = { stage: 'offer' | 'working'; percent: number; hasBackground: boolean }
 /** แถบเหนือช่องพิมพ์ */
 const offer = atom({ plugin: 'copvang-notify', key: 'handoff' } as const, null)
 /** สรุปล่าสุดของแชทนี้ · ว่าง = ยังไม่มี หรือคุยต่อไปแล้วจนสรุปเก่า */
@@ -86,7 +87,7 @@ let summary: { text: string; path: string | undefined } | undefined
 let savedAt = 0
 let snoozedAt = 0
 let hasBackground = false
-let isWriting = false
+let writing: Promise<typeof summary> | undefined
 /** นับรอบการคุย ใช้ดูว่ามีข้อความใหม่แทรกระหว่างเขียนสรุปไหม */
 let turns = 0
 
@@ -113,10 +114,20 @@ async function readGit($: EngineInterface): Promise<string> {
   }
 }
 
-/** ให้ Claude สรุปแชทนี้แบบแยกออกไป (ไม่เพิ่มข้อความในแชท) แล้วเก็บเป็นไฟล์ · ไม่สำเร็จ = undefined */
+/** สรุปที่ทันปัจจุบัน · กำลังเขียนอยู่ให้รอ แล้วเขียนใหม่ถ้าคุยต่อไปแล้ว · ไม่สำเร็จ = undefined */
 async function writeSummary($: EngineInterface): Promise<typeof summary> {
-  if (isWriting) return undefined
-  isWriting = true
+  while (writing) {
+    await writing
+    if (summary) return summary
+  }
+  writing = makeSummary($).finally(() => {
+    writing = undefined
+  })
+  return writing
+}
+
+/** ให้ Claude สรุปแชทนี้แบบแยกออกไป (ไม่เพิ่มข้อความในแชท) แล้วเก็บเป็นไฟล์ */
+async function makeSummary($: EngineInterface): Promise<typeof summary> {
   const turn = turns
   try {
     let text = ''
@@ -130,7 +141,8 @@ async function writeSummary($: EngineInterface): Promise<typeof summary> {
     text += await readGit($)
     let path: string | undefined
     try {
-      const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+      // USERPROFILE ก่อน: บน Windows ค่า HOME อาจเป็น /c/Users/… ซึ่งเขียนไฟล์ผิดที่ · Mac ไม่มี USERPROFILE
+      const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
       if (home) {
         const to = handoffPath(home, await $.session.root(), await $.session.id())
         await $.fs.write(to, `${text}\n`)
@@ -144,21 +156,21 @@ async function writeSummary($: EngineInterface): Promise<typeof summary> {
     return made
   } catch {
     return undefined
-  } finally {
-    isWriting = false
   }
 }
 
-/** หลังตอบจบแต่ละรอบ: ดู % แล้วเขียนสรุปหรือถาม · force = ผู้ใช้สั่ง /notify handoff now */
+/** หลังตอบจบแต่ละรอบ: ดู % แล้วเขียนสรุปหรือถาม · force = ผู้ใช้สั่ง /cv-noti handoff now */
 async function checkHandoff($: EngineInterface, force = false): Promise<void> {
   try {
     if (!force && !(await loadSettings($)).handoff) return
     if ((await read($, offer))?.stage === 'working') return
     const turn = turns
-    const percent = Math.round(contextPercent((await $.session.usage({ breakdown: 'summary' })).context) ?? 0)
-    if (percent < WRITE_AT && !force) return await resetHandoff($)
-    const willOffer = force || shouldOffer(percent, snoozedAt)
-    if (force || shouldWrite(percent, savedAt)) {
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    const percent = Math.round(contextPercent(context) ?? 0)
+    const marks = marksOf(context)
+    if (percent < marks.write && !force) return await resetHandoff($)
+    const willOffer = force || shouldOffer(percent, snoozedAt, marks)
+    if (force || shouldWrite(percent, savedAt, marks)) {
       const made = await writeSummary($)
       if (made) {
         savedAt = percent
@@ -168,26 +180,36 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
         return
       }
     }
-    // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น
-    if (willOffer && turn === turns) await update($, offer, () => ({ stage: 'offer' as const, percent, hasBackground }))
+    // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น · กดเคลียร์ไปแล้วระหว่างเขียน: ห้ามถามซ้ำ
+    if (willOffer && turn === turns)
+      await update($, offer, o => (o?.stage === 'working' ? o : { stage: 'offer' as const, percent, hasBackground }))
   } catch {
     // ส่งต่องานต้องไม่ทำให้งานของ Claude สะดุด
   }
 }
 
 /** ผู้ใช้กด "เคลียร์แล้วทำต่อ": สรุปให้ทันปัจจุบัน → เคลียร์ → ส่งสรุปเข้าแชทใหม่ */
-async function clearAndContinue($: EngineInterface): Promise<void> {
+async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void> {
   const turn = turns
+  let after: Offer | null = null // แถบหลังจบ · ยังไม่ได้เคลียร์ก็ให้กดใหม่ได้
   let message: string | undefined
   let isCleared = false
   try {
     const made = summary ?? (await writeSummary($))
     if (!made) {
       $.ui.toast('⚠️ สรุปงานไม่สำเร็จ จึงยังไม่เคลียร์แชท')
+      after = asked
       return
     }
     if (turn !== turns) {
       $.ui.toast('มีข้อความใหม่ระหว่างสรุป จึงยังไม่เคลียร์แชท')
+      return
+    }
+    // คำสั่งเคลียร์จะรอจนว่าง: ถ้ายังมีงานรัน มันจะไปเคลียร์ทีหลังโดยที่คุณอาจคุยต่อไปแล้ว
+    const status = (await $.session.info().catch(quiet))?.state?.status
+    if (status !== undefined && status !== 'idle') {
+      $.ui.toast('Claude หรือ Agent ย่อยยังทำงานอยู่ จึงยังไม่เคลียร์แชท รอจบแล้วกดใหม่')
+      after = asked
       return
     }
     message = firstMessage(made.text, made.path)
@@ -199,10 +221,11 @@ async function clearAndContinue($: EngineInterface): Promise<void> {
     if (isCleared && message) {
       // แชทเคลียร์แล้วแต่ส่งไม่ได้: วางไว้ในช่องพิมพ์ให้กดส่งเอง
       const filled = await $.prompt.fill({ text: message }).catch(() => ({ isFilled: false }))
-      $.ui.toast(filled.isFilled ? 'เคลียร์แล้ว สรุปอยู่ในช่องพิมพ์ กดส่งได้เลย' : '⚠️ เคลียร์แล้วแต่ส่งสรุปไม่ได้ ดูไฟล์ใน ~/.claude/handoffs')
+      if (filled.isFilled) $.ui.toast('เคลียร์แล้ว สรุปอยู่ในช่องพิมพ์ กดส่งได้เลย')
+      else $.ui.log(`⚠️ เคลียร์แล้วแต่ส่งสรุปเข้าแชทใหม่ไม่ได้ คัดลอกข้อความนี้ไปส่งเอง\n\n${message}`)
     } else $.ui.toast('⚠️ เคลียร์แชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
   } finally {
-    await update($, offer, () => null).catch(quiet)
+    await update($, offer, () => (turn === turns ? after : null)).catch(quiet)
   }
 }
 
@@ -361,8 +384,8 @@ export const register: Register = on => {
     seenTokens = (await $.session.usage().catch(quiet))?.context.tokens
     await refreshBar($)
     await $.command.register({
-      name: 'notify',
-      description: 'เสียงแจ้งเตือน: เปิด-ปิดทั้งหมด · /notify test ลองฟัง · /notify fail off ปิดทีละจังหวะ',
+      name: 'cv-noti',
+      description: 'เสียงแจ้งเตือน: เปิด-ปิดทั้งหมด · /cv-noti test ลองฟัง · /cv-noti fail off ปิดทีละจังหวะ',
       argumentHint: '[test | status | on | off | bar | handoff | <จังหวะ> on|off]',
       immediate: true,
     }).catch(quiet)
@@ -371,7 +394,7 @@ export const register: Register = on => {
     return started
   })
 
-  on('command.run', { command: 'notify' }, async ($, e) => {
+  on('command.run', { command: 'cv-noti' }, async ($, e) => {
     const cmd = parseCommand(e.args)
     const now = await loadSettings($)
     if (cmd.kind === 'test') {
@@ -381,7 +404,7 @@ export const register: Register = on => {
         text: [
           '🔊 กำลังเล่นทุกเสียงตามลำดับ (ราว 10 วินาที):',
           ...order.map((p, i) => `  ${i + 1}. ${SOUND_NAME[p]} — ${LABEL[p]}${p === 'done' ? ' / ถามคำถาม / ขออนุญาต' : ''}`),
-          now.enabled ? '' : '⚠️ ตอนนี้เสียงปิดอยู่ (ทดสอบดังได้) · พิมพ์ /notify เพื่อเปิดใช้งานจริง',
+          now.enabled ? '' : '⚠️ ตอนนี้เสียงปิดอยู่ (ทดสอบดังได้) · พิมพ์ /cv-noti เพื่อเปิดใช้งานจริง',
         ].filter(Boolean).join('\n'),
       }
     }
@@ -400,15 +423,15 @@ export const register: Register = on => {
       return {
         text: s.bar
           ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5H · 7D พร้อมเวลารีเซ็ต)'
-          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /notify bar เพื่อเปิด',
+          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /cv-noti bar เพื่อเปิด',
       }
     }
     if (cmd.kind === 'handoff') {
       if (!s.handoff) await update($, offer, () => null)
       return {
         text: s.handoff
-          ? '📝 เปิดส่งต่องานแล้ว · แชทถึง 80% เก็บสรุปเป็นไฟล์ · ถึง 90% ถามว่าจะเคลียร์ไหม'
-          : '⬜ ปิดส่งต่องานแล้ว · /notify handoff เพื่อเปิด',
+          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 80% เก็บสรุปเป็นไฟล์ · ใกล้เต็มจะถามว่าจะเคลียร์ไหม'
+          : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff เพื่อเปิด',
       }
     }
     if (cmd.kind === 'part') {
@@ -417,8 +440,8 @@ export const register: Register = on => {
     }
     return {
       text: s.enabled
-        ? '🔔 เปิดเสียงแจ้งเตือนแล้ว · /notify status ดูรายละเอียด'
-        : '🔕 ปิดเสียงแจ้งเตือนทั้งหมดแล้ว · พิมพ์ /notify อีกครั้งเพื่อเปิด',
+        ? '🔔 เปิดเสียงแจ้งเตือนแล้ว · /cv-noti status ดูรายละเอียด'
+        : '🔕 ปิดเสียงแจ้งเตือนทั้งหมดแล้ว · พิมพ์ /cv-noti อีกครั้งเพื่อเปิด',
     }
   })
 
@@ -497,7 +520,7 @@ export const register: Register = on => {
           variant: 'primary',
           onPress: async () => {
             await update($, offer, () => ({ ...o, stage: 'working' as const }))
-            $.clock.after(50, () => void clearAndContinue($))
+            $.clock.after(50, () => void clearAndContinue($, o))
           },
         }),
         Button({

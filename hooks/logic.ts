@@ -1,4 +1,4 @@
-// copvang-notify — การตัดสินใจล้วนๆ: ค่าตั้ง, คำสั่ง /notify, ไฟล์เสียงที่ใช้
+// copvang-notify — การตัดสินใจล้วนๆ: ค่าตั้ง, คำสั่ง /cv-noti, ไฟล์เสียงที่ใช้
 
 /** จังหวะที่มีเสียง */
 export const PARTS = ['done', 'ask', 'perm', 'fail'] as const
@@ -46,7 +46,7 @@ export function settingsOf(raw: unknown): Settings {
 export const isOn = (s: Settings, part: Part): boolean => s.enabled && s.parts[part]
 
 // ---------------------------------------------------------------------------
-// คำสั่ง /notify
+// คำสั่ง /cv-noti
 
 const ALIAS: Record<string, Part> = {
   done: 'done', stop: 'done', end: 'done', finish: 'done', จบ: 'done', ตอบจบ: 'done', เสร็จ: 'done',
@@ -114,23 +114,23 @@ export function apply(s: Settings, c: Command): Settings {
 }
 
 export function statusText(s: Settings): string {
-  const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /notify เพื่อเปิด)'
+  const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /cv-noti เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
-  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /notify bar เปิด-ปิด`
-  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (สรุปที่ 80% · ถามที่ 90%) — /notify handoff เปิด-ปิด`
+  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /cv-noti bar เปิด-ปิด`
+  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (เก็บสรุปที่ราว 80% · ถามก่อนแอปย่อแชทเอง) — /cv-noti handoff เปิด-ปิด`
   return [head, ...rows, bar, handoff].join('\n')
 }
 
 export const HELP = [
   '🔔 copvang-notify — วิธีใช้',
-  '  /notify              เปิด-ปิดเสียงทั้งหมด',
-  '  /notify test         ลองฟังทุกเสียง',
-  '  /notify status       ดูว่าจังหวะไหนเปิดอยู่',
-  '  /notify <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /notify fail off · /notify done on',
+  '  /cv-noti              เปิด-ปิดเสียงทั้งหมด',
+  '  /cv-noti test         ลองฟังทุกเสียง',
+  '  /cv-noti status       ดูว่าจังหวะไหนเปิดอยู่',
+  '  /cv-noti <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /cv-noti fail off · /cv-noti done on',
   `  จังหวะ: ${PARTS.join(' · ')}`,
-  '  /notify bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',
-  '  /notify handoff on|off   เปิด-ปิดส่งต่องานเมื่อแชทใกล้เต็ม',
-  '  /notify handoff now   สรุปงานตอนนี้ แล้วถามว่าจะเคลียร์ไหม',
+  '  /cv-noti bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',
+  '  /cv-noti handoff on|off   เปิด-ปิดส่งต่องานเมื่อแชทใกล้เต็ม',
+  '  /cv-noti handoff now   สรุปงานตอนนี้ แล้วถามว่าจะเคลียร์ไหม',
 ].join('\n')
 
 // ---------------------------------------------------------------------------

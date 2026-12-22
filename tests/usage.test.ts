@@ -68,7 +68,7 @@ describe('usage line', () => {
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
   })
 
-  test('คำสั่ง /notify bar และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
+  test('คำสั่ง /cv-noti bar และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
     expect(parseCommand('bar')).toEqual({ kind: 'bar' })
     expect(parseCommand('bar off')).toEqual({ kind: 'bar', value: false })
     expect(parseCommand('แถบ เปิด')).toEqual({ kind: 'bar', value: true })
@@ -83,7 +83,7 @@ describe('usage line', () => {
 
 describe('usage bar in the footer', () => {
   for (const surface of ['terminal', 'desktop'] as const) {
-    test(`${surface}: วาดในช่องขวาล่างบรรทัดเดียว ขยับตามตัวเลข เวลาเดินทุกนาที และ /notify bar ปิด-เปิดได้`, async ($, on) => {
+    test(`${surface}: วาดในช่องขวาล่างบรรทัดเดียว ขยับตามตัวเลข เวลาเดินทุกนาที และ /cv-noti bar ปิด-เปิดได้`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
       mock.store(on, {})
       let fiveHour = { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 2 * HOUR) }
@@ -134,12 +134,12 @@ describe('usage bar in the footer', () => {
       expect(await line()).toContain('25% 1ชม')
 
       // ปิดแถบ → ช่องกลับเป็นของแอป
-      const off = await $.command.run({ command: 'notify', args: 'bar off', ...RUN })
+      const off = await $.command.run({ command: 'cv-noti', args: 'bar off', ...RUN })
       expect(off.text).toContain('ปิดแถบ')
       expect(await line()).toBeUndefined()
 
       // เปิดกลับ → วาดทันที
-      const back = await $.command.run({ command: 'notify', args: 'bar on', ...RUN })
+      const back = await $.command.run({ command: 'cv-noti', args: 'bar on', ...RUN })
       expect(back.text).toContain('เปิดแถบ')
       expect(await line()).toContain('25%')
       await ui.unmount()

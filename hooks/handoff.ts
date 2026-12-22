@@ -1,21 +1,38 @@
 // copvang-notify — ส่งต่องานเมื่อแชทใกล้เต็ม (การตัดสินใจล้วนๆ ไม่แตะ $)
 //
-// ถึง 80%  เขียนสรุปงานเก็บเป็นไฟล์เงียบๆ แล้วเขียนทับใหม่ทุก 5%
-// ถึง 90%  ขึ้นแถบเหนือช่องพิมพ์ ให้เลือก "เคลียร์แล้วทำต่อ" หรือ "คุยต่อ"
+// ราว 80%  เขียนสรุปงานเก็บเป็นไฟล์เงียบๆ แล้วเขียนทับใหม่ทุก 5%
+// ราว 90%  ขึ้นแถบเหนือช่องพิมพ์ ให้เลือก "เคลียร์แล้วทำต่อ" หรือ "คุยต่อ"
+// แอปย่อแชทเองก่อนถึง 90% ในแชทที่เพดานเล็ก (วัดจริง 2026-12-22: เพดาน 200K ย่อที่ 83.5% · 300K ที่ 89% · 400K ที่ 91.8%)
+// จึงเลื่อนทั้งสองจุดลงมาให้ถามก่อนแอปย่ออย่างน้อย 5% เสมอ
 // ไม่เคลียร์เองเด็ดขาด: ต้องมีคนกดปุ่ม และต้องมีสรุปอยู่ในมือก่อน
+
+import type { ContextInput } from './usage.ts'
 
 export const WRITE_AT = 80
 export const WRITE_EVERY = 5
 export const OFFER_AT = 90
+/** ถามก่อนแอปย่อแชทเองกี่ % และเขียนสรุปก่อนถามกี่ % */
+const MARGIN = 5
+
+export type Marks = { write: number; offer: number }
+
+/** จุดเขียนสรุปและจุดถามของแชทนี้ · ปิดการย่อเองไว้ หรือไม่รู้จุดย่อ = 80 / 90 */
+export function marksOf(c: ContextInput): Marks {
+  const at = c.breakdown?.autoCompactThreshold
+  const max = c.breakdown?.rawMaxTokens
+  const compactAt = at !== undefined && max !== undefined && max > 0 ? (at / max) * 100 : 100
+  const offer = Math.min(OFFER_AT, Math.floor(compactAt - MARGIN))
+  return { write: Math.min(WRITE_AT, offer - MARGIN), offer }
+}
 
 /** ถึงเวลาเขียนสรุปหรือยัง · savedAt = % ตอนเขียนครั้งล่าสุด (0 = ยังไม่เคยในแชทนี้) */
-export function shouldWrite(percent: number, savedAt: number): boolean {
-  return percent >= WRITE_AT && (savedAt === 0 || percent >= savedAt + WRITE_EVERY)
+export function shouldWrite(percent: number, savedAt: number, marks: Marks): boolean {
+  return percent >= marks.write && (savedAt === 0 || percent >= savedAt + WRITE_EVERY)
 }
 
 /** ถึงเวลาถามว่าจะเคลียร์ไหม · snoozedAt = % ตอนกด "คุยต่อ" (0 = ยังไม่เคยกด) */
-export function shouldOffer(percent: number, snoozedAt: number): boolean {
-  return percent >= OFFER_AT && (snoozedAt === 0 || percent >= snoozedAt + WRITE_EVERY)
+export function shouldOffer(percent: number, snoozedAt: number, marks: Marks): boolean {
+  return percent >= marks.offer && (snoozedAt === 0 || percent >= snoozedAt + WRITE_EVERY)
 }
 
 /** หัวข้อที่ขาดไม่ได้: ไม่มีสองข้อนี้ แชทใหม่ไม่รู้ว่าต้องทำอะไรต่อ */

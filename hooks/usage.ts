@@ -18,7 +18,7 @@ export type Level = 'normal' | 'warning' | 'critical'
 
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type UsageInput = { contextPercent?: number; rateLimits: readonly Limit[] }
-export type ContextInput = { tokens?: number; window: number; percent?: number; breakdown?: { rawMaxTokens?: number; totalTokens?: number } }
+export type ContextInput = { tokens?: number; window: number; percent?: number; breakdown?: { rawMaxTokens?: number; totalTokens?: number; autoCompactThreshold?: number } }
 
 /** หนึ่งช่องบนแถบ: ชื่อ · % ปัดแล้ว · ช่องที่ทึบ · เวลาก่อนรีเซ็ต */
 export type Meter = { name: string; percent: number; lit: number; level: Level; reset?: string }
