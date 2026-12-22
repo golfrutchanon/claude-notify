@@ -1,9 +1,14 @@
-# 🔔 copvang-notify — เสียงแจ้งเตือนสำหรับ Claude Code
+# 🔔 copvang-notify — ตัวช่วยเตือนสำหรับ Claude Code
 
-ให้ Claude Code ส่งเสียงบอกคุณเมื่อมีเรื่องต้องรู้ ไม่ต้องนั่งเฝ้าจอ
+ให้ Claude Code บอกคุณเองเมื่อมีเรื่องต้องรู้ ไม่ต้องนั่งเฝ้าจอ
+
+- **🔔 เสียงแจ้งเตือน** เมื่อ Claude ตอบจบ ถามคำถาม ขออนุญาต หรือคำสั่งล้มเหลว
+- **📊 แถบ %** บอกว่าแชทและโควตาใช้ไปเท่าไร และรีเซ็ตเมื่อไร
+- **🧹 Handoff** แชทใกล้เต็มมีปุ่มล้างแชทแล้วส่งงานไปทำแชทใหม่ ไม่ต้องรู้จัก git ก็ใช้ได้
+
 ใช้ได้ทั้งใน **แอป Claude Desktop (แท็บ Code)** และ Terminal · ข้อความทุกอย่างเป็นภาษาไทย
 
-*Sound notifications for Claude Code (Desktop app and terminal), Thai UI. Uses the sounds already on your Mac or Windows PC.*
+*Sound notifications, a chat and quota usage bar, and one-click handoff to a fresh chat for Claude Code (Desktop app and terminal). Thai UI. Uses the sounds already on your Mac or Windows PC.*
 
 ---
 

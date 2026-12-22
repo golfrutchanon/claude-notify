@@ -437,7 +437,7 @@ export const register: Register = on => {
     await refreshBar($)
     await $.command.register({
       name: 'cv-noti',
-      description: 'เสียงแจ้งเตือน: เปิด-ปิดทั้งหมด · /cv-noti test ลองฟัง · /cv-noti fail off ปิดทีละจังหวะ',
+      description: 'เปิด-ปิดเสียงแจ้งเตือน · /cv-noti bar แถบ % · /cv-noti handoff now ส่งงานไปแชทใหม่ · /cv-noti status ดูค่าที่ตั้ง',
       argumentHint: '[test | status | on | off | bar | handoff | <จังหวะ> on|off]',
       immediate: true,
     }).catch(quiet)
