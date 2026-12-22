@@ -3,7 +3,7 @@
 declare module 'claude-code' {
   interface PluginState {
     'copvang-notify': {
-      meters: { name: string; percent: number; lit: number; warn: boolean; reset?: string }[]
+      meters: { name: string; percent: number; lit: number; level: 'normal' | 'warning' | 'critical'; reset?: string }[]
     }
   }
 }

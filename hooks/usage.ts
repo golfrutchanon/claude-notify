@@ -5,20 +5,23 @@
 // ชื่อสั้นและไม่เว้นวรรคระหว่างชื่อ แถบ และ % เพื่อให้พอดีช่อง (เจ้าของเลือก 2026-12-22: 7D · เวลาเป็นเลข+ว / เลข+ชม.)
 // ช่องนี้กว้างได้ราว 420px เกินแล้วแอปตัดท้ายเป็น … จึงเขียนสั้น (เจ้าของเลือก: แถบครบ เวลาบอกหน่วยใหญ่สุดหน่วยเดียว)
 // ช่องนี้วาดได้แค่ตัวหนังสือ (ลองแล้ว: Svg และกล่องสีไม่ขึ้น) จึงวาดแถบด้วยตัวอักษร ━
-// ส่วนที่ใช้ไปเป็นสีฟ้า ที่เหลือสีเทา · ถึง 90% เป็นสีแดง
+// ส่วนที่ใช้ไปเป็นสีฟ้า ที่เหลือสีเทา · ถึง 75% สีส้ม · ถึง 90% สีแดง (เกณฑ์เดียวกับวง usage ของแอป)
 
 export const CELLS = 3
 export const BAR = '━'
 /** ใช้ไปถึงเท่านี้เปลี่ยนเป็นสีแดง */
-export const WARN_AT = 90
-export const COLOR = { used: '#3b82f6', warn: '#dc2626', rest: '#d4d4d4' } as const
+export const CRITICAL_AT = 90
+/** ใช้ไปถึงเท่านี้เปลี่ยนเป็นสีส้ม · 75/90 มาจากโค้ดของแอป Claude (ตรวจ 2026-12-22) */
+export const WARNING_AT = 75
+export const COLOR = { normal: '#3b82f6', warning: '#d97706', critical: '#dc2626', rest: '#d4d4d4' } as const
+export type Level = 'normal' | 'warning' | 'critical'
 
 export type Limit = { kind: string; percentUsed: number; resetsAt?: string }
 export type UsageInput = { contextPercent?: number; rateLimits: readonly Limit[] }
 export type ContextInput = { tokens?: number; window: number; percent?: number; breakdown?: { rawMaxTokens?: number } }
 
 /** หนึ่งช่องบนแถบ: ชื่อ · % ปัดแล้ว · ช่องที่ทึบ · เวลาก่อนรีเซ็ต */
-export type Meter = { name: string; percent: number; lit: number; warn: boolean; reset?: string }
+export type Meter = { name: string; percent: number; lit: number; level: Level; reset?: string }
 
 /**
  * % ของแชทให้ตรงกับแอป: เทียบกับจุดที่แอปจะย่อแชท (rawMaxTokens) แบบเดียวกับมอส Skin
@@ -30,6 +33,12 @@ export function contextPercent(c: ContextInput): number | undefined {
     return Math.min(100, (c.tokens / at) * 100)
   }
   return c.percent
+}
+
+/** ระดับสีจาก % ที่ปัดแล้ว ให้ตรงกับตัวเลขที่เห็น */
+export function levelOf(percent: number): Level {
+  const p = Math.round(percent)
+  return p >= CRITICAL_AT ? 'critical' : p >= WARNING_AT ? 'warning' : 'normal'
 }
 
 /** จำนวนช่องที่ทึบ ปัดตามจริง (0% = ว่างหมด · 100% ขึ้นไป = เต็ม) */
@@ -82,7 +91,7 @@ function meter(name: string, percent: number, reset?: string): Meter {
     name,
     percent: Math.round(percent),
     lit: litCells(percent),
-    warn: percent >= WARN_AT,
+    level: levelOf(percent),
     ...(reset === undefined ? {} : { reset }),
   }
 }

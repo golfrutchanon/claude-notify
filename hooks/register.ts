@@ -254,7 +254,7 @@ export const register: Register = on => {
     return result
   })
 
-  // ช่องขวาล่างข้างชื่อโมเดล: ชื่อ · แถบ ━ สีฟ้า/เทา (90% ขึ้นไปสีแดง) · % ตัวหนา · เวลารีเซ็ต
+  // ช่องขวาล่างข้างชื่อโมเดล: ชื่อ · แถบ ━ สีฟ้า/เทา (75% ขึ้นไปสีส้ม · 90% ขึ้นไปสีแดง) · % ตัวหนา · เวลารีเซ็ต
   // ช่องนี้วาดได้แค่ตัวหนังสือ จึงใช้ตัวอักษรแทนกราฟิก · ป้ายเดิมของแอปต่อท้ายไว้เหมือนเดิม
   on('ui.render', { component: 'SessionMode' }, async ($, e, next) => {
     const list = await read($, shown)
@@ -263,7 +263,7 @@ export const register: Register = on => {
     const { Box, Text } = $.ui.resolve(e)
     // ตัวหนังสือก้อนเดียว ไม่มีช่องว่างของกล่องคั่น เพื่อให้ใส่ในช่องแคบได้มากที่สุด
     const runs = list.flatMap((m, i) => {
-      const color = m.warn ? COLOR.warn : COLOR.used
+      const color = COLOR[m.level]
       return [
         Text({ children: `${i > 0 ? '  ' : ''}${m.name}` }),
         Text({ color, children: BAR.repeat(m.lit) }),

@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { contextPercent, countdown, limitName, litCells, longCountdown, meters, usageLine } from '../hooks/usage.ts'
+import { contextPercent, countdown, levelOf, limitName, litCells, longCountdown, meters, usageLine } from '../hooks/usage.ts'
 
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
 const HOUR = 3_600_000
@@ -35,6 +35,10 @@ describe('usage line', () => {
     expect(countdown(-1)).toBe('กำลังรีเซ็ต')
   })
 
+  test('สีตามเกณฑ์ของแอป: ฟ้า → ส้ม 75% → แดง 90%', async () => {
+    expect([0, 74, 75, 89, 90, 100].map(levelOf)).toEqual(['normal', 'normal', 'warning', 'warning', 'critical', 'critical'])
+  })
+
   test('ชื่อช่วงโควตา', async () => {
     expect(limitName('five_hour')).toBe('5H')
     expect(limitName('seven_day')).toBe('7D')
@@ -58,8 +62,8 @@ describe('usage line', () => {
       ],
     }, NOW)
     expect(usageLine(list)).toBe('แชท 47% · 5H 10% 5ชม · 7D 92% 2วัน 1ชั่วโมง - รีเซ็ตรอบสัปดาห์')
-    expect(list.map(m => m.warn)).toEqual([false, false, true])
-    expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, warn: false })
+    expect(list.map(m => m.level)).toEqual(['normal', 'normal', 'critical'])
+    expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, level: 'normal' })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
   })
 
