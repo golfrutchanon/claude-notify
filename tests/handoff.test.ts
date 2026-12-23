@@ -165,8 +165,8 @@ describe('handoff in the chat', () => {
   test('แถบค้างไว้ไม่มีปุ่มปิด: คุยต่อก็ยังอยู่ % ขยับตาม · แชทถูกย่อแล้วหายเอง', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
-    // คำว่า "ล้างแชท" ต้องอยู่ทั้งในข้อความและบนปุ่ม และมีปุ่มเดียว
-    expect(await c.band()).toContain('90% · ล้างแชทได้แล้ว')
+    // ข้อความแนะนำชี้ไปที่ปุ่ม และมีปุ่มเดียว
+    expect(await c.band()).toContain('90% · แนะนำให้กดปุ่มด้านขวา →')
     expect((await c.ui.find({ key: 'handoff-go' }))?.text).toBe('📝สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่')
     expect(await c.ui.find({ key: 'handoff-stay' })).toBeUndefined()
     // ระหว่างที่ Claude กำลังตอบก็ยังอยู่
@@ -440,7 +440,8 @@ describe('handoff in the chat', () => {
     await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: '1' }] } as never)
     await c.turn(90)
     expect(await c.band()).toContain('90% · ⚠️ มีงานเบื้องหลังค้าง')
-    expect(await c.band()).not.toContain('อาจไม่รู้ผล')
+    // งานยังไม่จบ ห้ามแนะนำให้กด
+    expect(await c.band()).not.toContain('แนะนำ')
     await c.ui.unmount()
   })
 })
