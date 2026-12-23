@@ -576,6 +576,7 @@ export const register: Register = on => {
       flexDirection: 'row',
       gap: 'md',
       alignItems: 'center',
+      justifyContent: 'space-between',
       children: [
         Text({
           children: o.hasBackground
