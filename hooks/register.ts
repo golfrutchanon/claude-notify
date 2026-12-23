@@ -580,7 +580,7 @@ export const register: Register = on => {
         Text({
           children: o.hasBackground
             ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง`
-            : `แชทใช้ไป ${o.percent}% · แนะนำให้กดปุ่มด้านขวา →`,
+            : `แชทใช้ไป ${o.percent}% แนะนำให้กดปุ่มด้านขวาเพื่อ →`,
         }),
         Button({
           key: 'handoff-go',

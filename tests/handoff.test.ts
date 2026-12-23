@@ -166,7 +166,7 @@ describe('handoff in the chat', () => {
     const c = await chat($, on)
     await c.turn(90)
     // ข้อความแนะนำชี้ไปที่ปุ่ม และมีปุ่มเดียว
-    expect(await c.band()).toContain('90% · แนะนำให้กดปุ่มด้านขวา →')
+    expect(await c.band()).toContain('90% แนะนำให้กดปุ่มด้านขวาเพื่อ →')
     expect((await c.ui.find({ key: 'handoff-go' }))?.text).toBe('📝สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่')
     expect(await c.ui.find({ key: 'handoff-stay' })).toBeUndefined()
     // ระหว่างที่ Claude กำลังตอบก็ยังอยู่
