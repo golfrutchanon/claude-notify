@@ -53,7 +53,7 @@ describe('handoff in the chat', () => {
   async function chat($: any, on: any, o: { reply?: string; submitFails?: boolean; fillFails?: boolean; writeFails?: boolean; compactAt?: number; env?: Record<string, string>; noGit?: boolean; gitFails?: boolean; root?: string; dirs?: Record<string, any[]>; hangs?: string } = {}) {
     const clock = mock.clock(on, { now: NOW })
     mock.store(on, {})
-    const log = { did: [] as string[], toasts: [] as string[], lines: [] as string[], files: {} as Record<string, string>, forks: 0, runs: 0, listed: [] as string[] }
+    const log = { did: [] as string[], toasts: [] as string[], lines: [] as string[], files: {} as Record<string, string>, forks: 0, prompts: [] as string[], runs: 0, listed: [] as string[] }
     const state = { percent: 10, reply: 'reply' in o ? o.reply : SUMMARY, tokens: undefined as number | undefined, status: 'idle', onFork: async () => {}, onClear: async () => {} }
     on('fs.exists', () => ({ value: false }))
     on('fs.write', (_: any, e: any) => {
@@ -87,8 +87,13 @@ describe('handoff in the chat', () => {
         rateLimits: [],
       } as never,
     }))
-    on('model.fork', async () => {
+    on('fs.read', (_: any, e: any) => {
+      if (log.files[e.path] === undefined) throw new Error('ENOENT')
+      return { value: log.files[e.path] } as never
+    })
+    on('model.fork', async (_: any, e: any) => {
       log.forks++
+      log.prompts.push(e.prompt)
       await state.onFork()
       return {
         value: state.reply
@@ -162,7 +167,7 @@ describe('handoff in the chat', () => {
     await c.turn(90)
     // คำว่า "ล้างแชท" ต้องอยู่ทั้งในข้อความและบนปุ่ม และมีปุ่มเดียว
     expect(await c.band()).toContain('90% · ล้างแชทได้แล้ว')
-    expect((await c.ui.find({ key: 'handoff-go' }))?.text).toContain('🧹 ล้างแชท → ส่งงาน → แชทใหม่')
+    expect((await c.ui.find({ key: 'handoff-go' }))?.text).toBe('📝 สรุปงาน → 🧹 ล้างแชท → 🆕 แชทใหม่')
     expect(await c.ui.find({ key: 'handoff-stay' })).toBeUndefined()
     // ระหว่างที่ Claude กำลังตอบก็ยังอยู่
     await $.turn.start({ turnId: 'x' } as never)
@@ -187,6 +192,40 @@ describe('handoff in the chat', () => {
     c.state.reply = `${SUMMARY} สรุปล่าสุด`
     await c.press('handoff-go')
     expect(c.log.did[1]).toContain('สรุปล่าสุด')
+    await c.ui.unmount()
+  })
+
+  test('กดปุ่มเมื่อไหร่สรุปเมื่อนั้น: มีไฟล์สรุปแล้วก็สรุปใหม่ต่อจากไฟล์เดิม แล้วค่อยล้างแชท', async ($, on) => {
+    const c = await chat($, on)
+    await c.turn(90)
+    expect(c.log.forks).toBe(1)
+    c.state.reply = `${SUMMARY} ตอนกดปุ่ม`
+    // ตอนล้างแชท ไฟล์ต้องเป็นฉบับใหม่แล้ว
+    let atClear: string | undefined
+    c.state.onClear = async () => { atClear = c.log.files[FILE] }
+    await c.press('handoff-go')
+    expect(c.log.forks).toBe(2)
+    expect(c.log.prompts[0]).not.toContain('ฉบับก่อน')
+    expect(c.log.prompts[1]).toContain('ฉบับก่อน')
+    expect(c.log.prompts[1]).toContain('1. รันเทสต์')
+    // สถานะ git ของเดิมเก่าแล้ว ไม่ส่งให้สรุปซ้ำ
+    expect(c.log.prompts[1]).not.toContain('## feat/x')
+    expect(atClear).toContain('ตอนกดปุ่ม')
+    expect(c.log.did[1]).toContain('ตอนกดปุ่ม')
+    await c.ui.unmount()
+  })
+
+  test('ยังไม่มีไฟล์สรุปเลย: กดแล้วสรุปใหม่ทั้งหมด · สรุปตอนกดไม่สำเร็จ ห้ามล้างแชทแม้มีของเดิม', async ($, on) => {
+    const c = await chat($, on, { writeFails: true })
+    await c.turn(90)
+    c.state.reply = undefined
+    await c.press('handoff-go')
+    expect(c.log.did).toEqual([])
+    expect(c.log.toasts.join()).toContain('ยังไม่ล้างแชท')
+    c.state.reply = SUMMARY
+    await c.press('handoff-go')
+    expect(c.log.prompts.at(-1)).not.toContain('ฉบับก่อน')
+    expect(c.log.did[0]).toBe('/clear')
     await c.ui.unmount()
   })
 
@@ -302,6 +341,7 @@ describe('handoff in the chat', () => {
     expect(c.log.forks).toBe(forks + 1)
     expect(c.log.did).toEqual([])
     c.state.status = 'idle'
+    c.state.onFork = async () => {}
     await c.press('handoff-go')
     expect(c.log.did[0]).toBe('/clear')
     await c.ui.unmount()
@@ -399,7 +439,8 @@ describe('handoff in the chat', () => {
     const c = await chat($, on)
     await $.classic.Stop({ stop_hook_active: false, background_tasks: [{ id: '1' }] } as never)
     await c.turn(90)
-    expect(await c.band()).toContain('งานเบื้องหลัง')
+    expect(await c.band()).toContain('90% · ⚠️ มีงานเบื้องหลังค้าง')
+    expect(await c.band()).not.toContain('อาจไม่รู้ผล')
     await c.ui.unmount()
   })
 })

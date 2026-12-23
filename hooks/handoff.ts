@@ -65,6 +65,23 @@ export const HANDOFF_PROMPT = `เขียนสรุปส่งต่อง�
 
 กติกา: เขียนเฉพาะสถานะล่าสุด ถ้าเรื่องไหนเปลี่ยนใจกลางทางให้เอาอันสุดท้าย · ชี้ไปที่ไฟล์แทนการคัดลอกเนื้อหา · ไม่เกินราว 50 บรรทัด · ห้ามใส่รหัสผ่าน คีย์ หรือค่าลับใดๆ · เนื้อหาใช้ภาษาเดียวกับที่ผู้ใช้คุย · ไม่มีเครื่องมือให้ใช้ ให้ตอบจากสิ่งที่เห็นในแชททันที · ตอบเป็นตัวสรุปอย่างเดียว ไม่ต้องเกริ่นหรือปิดท้าย`
 
+const GIT_HEAD = '## สถานะ git จริงตอนสรุป'
+const FILES_HEAD = '## ไฟล์ที่แก้ล่าสุดในโฟลเดอร์งาน'
+
+/** กดปุ่มตอนที่มีไฟล์สรุปอยู่แล้ว: ให้เขียนต่อจากฉบับเดิม · ไม่มีฉบับเดิม = สรุปใหม่ทั้งหมด */
+export function handoffPrompt(previous: string | undefined): string {
+  // ตัดสถานะที่มอสแนบไว้ท้ายไฟล์ออก เพราะเก่าแล้วและจะแนบของใหม่ให้เอง
+  const body = previous?.split(`\n${GIT_HEAD}`)[0]!.split(`\n${FILES_HEAD}`)[0]!.trim()
+  if (!body) return HANDOFF_PROMPT
+  return `${HANDOFF_PROMPT}
+
+ด้านล่างคือสรุปฉบับก่อนของแชทนี้ เขียนไว้ก่อนหน้านี้ จึงอาจไม่ทันเรื่องล่าสุด ให้เขียนฉบับใหม่เต็มฉบับ โดยเก็บเรื่องที่ยังจริงไว้ เพิ่มสิ่งที่เกิดหลังจากนั้น และแก้ข้อที่เปลี่ยนไปแล้ว ถ้าขัดกับแชทให้ยึดแชท
+
+<สรุปฉบับก่อน>
+${body}
+</สรุปฉบับก่อน>`
+}
+
 /** อ่านอย่างเดียว ไม่แก้อะไรใน repo */
 export const GIT_COMMANDS = [
   ['--no-optional-locks', 'status', '--short', '--branch'],
@@ -79,7 +96,7 @@ export function gitSection(status: string, log: string): string {
   if (lines.length === 0) return ''
   const more = lines.length - GIT_LINES
   return [
-    '\n\n## สถานะ git จริงตอนสรุป',
+    `\n\n${GIT_HEAD}`,
     ...lines.slice(0, GIT_LINES),
     ...(more > 0 ? [`… อีก ${more} ไฟล์`] : []),
     ...(log.trim() ? ['commit ล่าสุด:', log.trim()] : []),
@@ -118,7 +135,7 @@ export function filesSection(files: readonly WorkFile[], now: number): string {
   if (files.length === 0) return ''
   const latest = [...files].sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, FILE_LINES)
   return [
-    '\n\n## ไฟล์ที่แก้ล่าสุดในโฟลเดอร์งาน (ดูจากเครื่องจริงตอนสรุป ใหม่สุดอยู่บน)',
+    `\n\n${FILES_HEAD} (ดูจากเครื่องจริงตอนสรุป ใหม่สุดอยู่บน)`,
     ...latest.map(f => `- ${f.path} · ${sizeText(f.size)} · ${agoText(now - f.mtimeMs)}`),
   ].join('\n')
 }

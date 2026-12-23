@@ -24,7 +24,7 @@ import {
   apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { GIT_COMMANDS, HANDOFF_PROMPT, filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, isSkipped, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
+import { GIT_COMMANDS, filesSection, firstMessage, gitSection, handoffPath, handoffPrompt, isCompacted, isComplete, isSkipped, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -162,26 +162,43 @@ async function readFiles($: EngineInterface): Promise<string> {
   }
 }
 
+/** ที่เก็บไฟล์สรุปของแชทนี้ · ไม่รู้โฟลเดอร์บ้านของเครื่อง = undefined */
+async function summaryPath($: EngineInterface): Promise<string | undefined> {
+  // USERPROFILE ก่อน: บน Windows ค่า HOME อาจเป็น /c/Users/… ซึ่งเขียนไฟล์ผิดที่ · Mac ไม่มี USERPROFILE
+  const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
+  return home ? handoffPath(home, await $.session.root(), await $.session.id()) : undefined
+}
+
+/** ไฟล์สรุปเดิมของแชทนี้ · ยังไม่มีหรืออ่านไม่ได้ = undefined */
+async function readSummaryFile($: EngineInterface): Promise<string | undefined> {
+  try {
+    const path = await summaryPath($)
+    return path ? await $.fs.read(path) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** สรุปที่ทันปัจจุบัน · กำลังเขียนอยู่ให้รอ แล้วเขียนใหม่ถ้าคุยต่อไปแล้ว · ไม่สำเร็จ = undefined */
-async function writeSummary($: EngineInterface): Promise<typeof summary> {
+async function writeSummary($: EngineInterface, previous?: string): Promise<typeof summary> {
   while (writing) {
     await writing
     if (summary) return summary
   }
-  writing = makeSummary($).finally(() => {
+  writing = makeSummary($, previous).finally(() => {
     writing = undefined
   })
   return writing
 }
 
 /** ให้ Claude สรุปแชทนี้แบบแยกออกไป (ไม่เพิ่มข้อความในแชท) แล้วเก็บเป็นไฟล์ */
-async function makeSummary($: EngineInterface): Promise<typeof summary> {
+async function makeSummary($: EngineInterface, previous?: string): Promise<typeof summary> {
   const turn = turns
   try {
     let text = ''
     // ขาด "ค้างอยู่" หรือ "ขั้นต่อไป" แชทใหม่จะไปต่อไม่ถูก: ให้เขียนใหม่ 1 ครั้ง
     for (let i = 0; i < 2 && !isComplete(text); i++) {
-      const reply = await $.model.fork({ prompt: HANDOFF_PROMPT })
+      const reply = await $.model.fork({ prompt: handoffPrompt(previous) })
       if (!reply.isAnswered) return undefined
       text = reply.text.trim()
     }
@@ -189,10 +206,8 @@ async function makeSummary($: EngineInterface): Promise<typeof summary> {
     text += await readState($)
     let path: string | undefined
     try {
-      // USERPROFILE ก่อน: บน Windows ค่า HOME อาจเป็น /c/Users/… ซึ่งเขียนไฟล์ผิดที่ · Mac ไม่มี USERPROFILE
-      const home = (await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME'))
-      if (home) {
-        const to = handoffPath(home, await $.session.root(), await $.session.id())
+      const to = await summaryPath($)
+      if (to) {
         await $.fs.write(to, `${text}\n`)
         path = to
       }
@@ -246,14 +261,16 @@ async function isBusy($: EngineInterface): Promise<boolean> {
   return true
 }
 
-/** ผู้ใช้กด "ล้างแชท": สรุปให้ทันปัจจุบัน → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
+/** ผู้ใช้กดปุ่ม: สรุปตอนนั้นเสมอ (ต่อจากไฟล์เดิมถ้ามี) → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
 async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void> {
   const turn = turns
   let message: string | undefined
   let isCleared = false
   try {
     if (await isBusy($)) return
-    const made = summary ?? (await writeSummary($))
+    const previous = await readSummaryFile($)
+    summary = undefined // สรุปที่เขียนไว้เบื้องหลังใช้เป็นฉบับก่อนเท่านั้น
+    const made = await writeSummary($, previous)
     if (!made) {
       $.ui.toast('⚠️ สรุปงานไม่สำเร็จ จึงยังไม่ล้างแชท')
       return
@@ -562,12 +579,12 @@ export const register: Register = on => {
       children: [
         Text({
           children: o.hasBackground
-            ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง ล้างแชทแล้วอาจไม่รู้ผล`
+            ? `แชทใช้ไป ${o.percent}% · ⚠️ มีงานเบื้องหลังค้าง`
             : `แชทใช้ไป ${o.percent}% · ล้างแชทได้แล้ว`,
         }),
         Button({
           key: 'handoff-go',
-          label: '🧹 ล้างแชท → ส่งงาน → แชทใหม่',
+          label: '📝 สรุปงาน → 🧹 ล้างแชท → 🆕 แชทใหม่',
           variant: 'primary',
           onPress: async () => {
             await update($, offer, () => ({ ...o, stage: 'working' as const }))
