@@ -584,7 +584,7 @@ export const register: Register = on => {
         }),
         Button({
           key: 'handoff-go',
-          label: '✅สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่',
+          label: '📝สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่',
           variant: 'primary',
           onPress: async () => {
             await update($, offer, () => ({ ...o, stage: 'working' as const }))

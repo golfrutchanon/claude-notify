@@ -167,7 +167,7 @@ describe('handoff in the chat', () => {
     await c.turn(90)
     // คำว่า "ล้างแชท" ต้องอยู่ทั้งในข้อความและบนปุ่ม และมีปุ่มเดียว
     expect(await c.band()).toContain('90% · ล้างแชทได้แล้ว')
-    expect((await c.ui.find({ key: 'handoff-go' }))?.text).toBe('✅สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่')
+    expect((await c.ui.find({ key: 'handoff-go' }))?.text).toBe('📝สรุป→🧹ล้างแชท→📦ส่งงาน→🆕แชทใหม่')
     expect(await c.ui.find({ key: 'handoff-stay' })).toBeUndefined()
     // ระหว่างที่ Claude กำลังตอบก็ยังอยู่
     await $.turn.start({ turnId: 'x' } as never)
