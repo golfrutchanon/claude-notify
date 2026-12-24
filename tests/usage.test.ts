@@ -72,7 +72,7 @@ describe('usage line', () => {
     expect(parseCommand('bar')).toEqual({ kind: 'bar' })
     expect(parseCommand('bar off')).toEqual({ kind: 'bar', value: false })
     expect(parseCommand('แถบ เปิด')).toEqual({ kind: 'bar', value: true })
-    expect(apply(DEFAULTS, { kind: 'bar' }).bar).toBe(false)
+    expect(apply(DEFAULTS, { kind: 'bar' }).bar).toBe(true)
     // ปิดแถบไม่แตะเสียง
     expect(apply(DEFAULTS, { kind: 'bar', value: false }).enabled).toBe(true)
     // ค่าที่เก็บจาก v0.2.0 ไม่มี bar → เปิดไว้
@@ -197,6 +197,31 @@ describe('usage bar in the footer', () => {
     await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' })
     await clock.settle()
     const ui = await $.ui.mount({ ...FOOTER, surface: 'desktop' })
+    expect(await ui.find({ key: 'usage' })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  test('เปิดหรือปิดจากแชทอื่น: แชทนี้ตามเองใน 1 นาที', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    let saved = { ...DEFAULTS, enabled: false, bar: false, handoff: false }
+    on('store.get', () => ({ value: saved }))
+    on('fs.exists', () => ({ value: false }))
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('command.register', ($, e) => ({ value: { command: e.name } }))
+    on('session.usage', () => ({
+      value: { startedAt: NOW, context: { tokens: 94_000, window: 200_000, percent: 47 }, rateLimits: [] },
+    }))
+    await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' })
+    await clock.settle()
+    const ui = await $.ui.mount({ ...FOOTER, surface: 'desktop' })
+    expect(await ui.find({ key: 'usage' })).toBeUndefined()
+    saved = DEFAULTS
+    await clock.advance(60_000)
+    await clock.settle()
+    expect((await ui.find({ key: 'usage' }))?.text).toContain('แชท')
+    saved = { ...DEFAULTS, bar: false }
+    await clock.advance(60_000)
+    await clock.settle()
     expect(await ui.find({ key: 'usage' })).toBeUndefined()
     await ui.unmount()
   })

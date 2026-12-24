@@ -61,7 +61,6 @@ const ON = new Set(['on', 'เปิด', '1', 'true', 'yes'])
 const OFF = new Set(['off', 'ปิด', '0', 'false', 'no'])
 
 export type Command =
-  | { kind: 'toggle' }
   | { kind: 'all'; value: boolean }
   | { kind: 'test' }
   | { kind: 'status' }
@@ -75,8 +74,8 @@ export type Command =
 export function parseCommand(args: string): Command {
   const words = args.trim().toLowerCase().split(/\s+/).filter(Boolean)
   const [a, b] = words
-  if (a === undefined) return { kind: 'toggle' }
-  if (ON.has(a)) return { kind: 'all', value: true }
+  // พิมพ์เฉยๆ = เปิด ไม่ใช่สลับ: คนพิมพ์เพราะอยากให้ขึ้น ถ้าสลับจะกลายเป็นปิดโดยไม่ตั้งใจ
+  if (a === undefined || ON.has(a)) return { kind: 'all', value: true }
   if (OFF.has(a)) return { kind: 'all', value: false }
   if (a === 'test' || a === 'ทดสอบ' || a === 'ลอง' || a === 'ฟัง') return { kind: 'test' }
   if (a === 'status' || a === 'สถานะ' || a === 'list') return { kind: 'status' }
@@ -99,33 +98,48 @@ export function parseCommand(args: string): Command {
   return { kind: 'part', part }
 }
 
-/** ใช้คำสั่งกับค่าตั้ง ได้ค่าตั้งใหม่ (ไม่แก้ของเดิม) */
+/** ใช้คำสั่งกับค่าตั้ง ได้ค่าตั้งใหม่ (ไม่แก้ของเดิม) · ปิดได้เฉพาะเมื่อพิมพ์ off ไม่มีคำสั่งไหนสลับเปิด-ปิด */
 export function apply(s: Settings, c: Command): Settings {
-  if (c.kind === 'toggle') return { ...s, enabled: !s.enabled }
-  if (c.kind === 'all') return { ...s, enabled: c.value }
+  if (c.kind === 'all') {
+    // จังหวะที่ปิดไว้เองคงเดิม · ปิดครบทุกจังหวะ = เปิดแล้วก็ยังเงียบ จึงเปิดคืนให้
+    const parts = c.value && !PARTS.some(p => s.parts[p]) ? { ...DEFAULTS.parts } : s.parts
+    return { enabled: c.value, parts, bar: c.value, handoff: c.value }
+  }
   if (c.kind === 'part') {
-    const value = c.value ?? !s.parts[c.part]
+    const value = c.value ?? true
     // เปิดจังหวะใดจังหวะหนึ่ง = ตั้งใจอยากได้ยิน จึงเปิดสวิตช์ใหญ่ให้ด้วย
     return { ...s, enabled: value ? true : s.enabled, parts: { ...s.parts, [c.part]: value } }
   }
-  if (c.kind === 'bar') return { ...s, bar: c.value ?? !s.bar }
-  if (c.kind === 'handoff') return { ...s, handoff: c.value ?? !s.handoff }
+  if (c.kind === 'bar') return { ...s, bar: c.value ?? true }
+  if (c.kind === 'handoff') return { ...s, handoff: c.value ?? true }
   return s
+}
+
+/** ข้อความหลัง /cv-noti (เปิดทั้ง Mod) : บอกว่าเพิ่งเปิดอะไร แล้วต่อด้วยสถานะ */
+export function openedText(before: Settings, after: Settings): string {
+  const opened = [
+    !before.enabled || !PARTS.some(p => before.parts[p]) ? 'เสียง' : '',
+    before.bar ? '' : 'แถบ %',
+    before.handoff ? '' : 'ส่งต่องาน',
+  ].filter(Boolean)
+  const head = opened.length > 0 ? `✅ เปิด copvang-notify แล้ว (${opened.join(' · ')})` : '✅ copvang-notify เปิดอยู่แล้ว'
+  return `${head} · ปิดพิมพ์ /cv-noti off\n${statusText(after)}`
 }
 
 export function statusText(s: Settings): string {
   const head = s.enabled ? '🔔 เสียงแจ้งเตือน: เปิด' : '🔕 เสียงแจ้งเตือน: ปิดทั้งหมด (พิมพ์ /cv-noti เพื่อเปิด)'
   const rows = PARTS.map(p => `  ${s.parts[p] ? '✅' : '⬜'} ${p.padEnd(7)} ${LABEL[p]} — ${SOUND_NAME[p]}`)
-  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — /cv-noti bar เปิด-ปิด`
-  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (เก็บสรุปที่ราว 80% · ขึ้นปุ่มล้างแชทก่อนแอปย่อเอง) — /cv-noti handoff เปิด-ปิด`
+  const bar = `${s.bar ? '✅' : '⬜'} แถบ usage ที่แถบล่าง (แชท · 5H · 7D) — ${s.bar ? 'ปิด: /cv-noti bar off' : 'เปิด: /cv-noti bar on'}`
+  const handoff = `${s.handoff ? '✅' : '⬜'} ส่งต่องานเมื่อแชทใกล้เต็ม (เก็บสรุปที่ราว 80% · ขึ้นปุ่มล้างแชทก่อนแอปย่อเอง) — ${s.handoff ? 'ปิด: /cv-noti handoff off' : 'เปิด: /cv-noti handoff on'}`
   return [head, ...rows, bar, handoff].join('\n')
 }
 
 export const HELP = [
   '🔔 copvang-notify — วิธีใช้',
-  '  /cv-noti              เปิด-ปิดเสียงทั้งหมด',
+  '  /cv-noti              เปิดทุกอย่าง (เสียง · แถบ % · ส่งต่องาน) แล้วบอกสถานะ',
+  '  /cv-noti off          ปิดทุกอย่าง',
   '  /cv-noti test         ลองฟังทุกเสียง',
-  '  /cv-noti status       ดูว่าจังหวะไหนเปิดอยู่',
+  '  /cv-noti status       ดูสถานะอย่างเดียว ไม่เปลี่ยนอะไร',
   '  /cv-noti <จังหวะ> on|off   เปิด-ปิดทีละจังหวะ เช่น /cv-noti fail off · /cv-noti done on',
   `  จังหวะ: ${PARTS.join(' · ')}`,
   '  /cv-noti bar on|off   เปิด-ปิดแถบ usage (แชท · 5H · 7D) ที่แถบล่าง',

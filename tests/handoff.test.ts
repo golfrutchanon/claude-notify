@@ -43,7 +43,7 @@ describe('handoff logic', () => {
     expect(parseCommand('handoff')).toEqual({ kind: 'handoff' })
     expect(parseCommand('ส่งต่อ ปิด')).toEqual({ kind: 'handoff', value: false })
     expect(parseCommand('handoff now')).toEqual({ kind: 'handoffNow' })
-    expect(apply(DEFAULTS, { kind: 'handoff' }).handoff).toBe(false)
+    expect(apply(DEFAULTS, { kind: 'handoff' }).handoff).toBe(true)
     expect(settingsOf({ enabled: false, bar: false }).handoff).toBe(true)
   })
 })

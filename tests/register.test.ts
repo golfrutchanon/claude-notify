@@ -57,7 +57,8 @@ describe('sound', () => {
 
 describe('logic', () => {
   test('คำสั่ง /cv-noti ภาษาไทยและอังกฤษ', async () => {
-    expect(parseCommand('')).toEqual({ kind: 'toggle' })
+    expect(parseCommand('')).toEqual({ kind: 'all', value: true })
+    expect(parseCommand('  ')).toEqual({ kind: 'all', value: true })
     expect(parseCommand('test')).toEqual({ kind: 'test' })
     expect(parseCommand('fail off')).toEqual({ kind: 'part', part: 'fail', value: false })
     expect(parseCommand('done on')).toEqual({ kind: 'part', part: 'done', value: true })
@@ -66,13 +67,69 @@ describe('logic', () => {
     expect(parseCommand('ปิด')).toEqual({ kind: 'all', value: false })
     expect(parseCommand('blah').kind).toBe('unknown')
 
-    let s = apply(DEFAULTS, { kind: 'toggle' })
+    let s = apply(DEFAULTS, { kind: 'all', value: false })
     expect(s.enabled).toBe(false)
     s = apply(s, { kind: 'part', part: 'fail', value: true })
     expect(s.enabled).toBe(true)
     expect(s.parts.fail).toBe(true)
     expect(settingsOf({ parts: { fail: false, bogus: 1 } }).parts).toEqual({ ...DEFAULTS.parts, fail: false })
     expect(settingsOf('junk')).toEqual(DEFAULTS)
+  })
+})
+
+describe('เปิดง่าย ปิดต้องพิมพ์ off', () => {
+  const OFF_ALL = { ...DEFAULTS, enabled: false, bar: false, handoff: false }
+
+  test('/cv-noti เปิดทั้ง Mod · พิมพ์ซ้ำไม่ปิด · off ปิดทั้ง Mod', async () => {
+    expect(apply(OFF_ALL, parseCommand(''))).toEqual(DEFAULTS)
+    expect(apply(DEFAULTS, parseCommand(''))).toEqual(DEFAULTS)
+    expect(apply({ ...DEFAULTS, bar: false }, parseCommand('on'))).toEqual(DEFAULTS)
+    expect(apply(DEFAULTS, parseCommand('off'))).toEqual(OFF_ALL)
+  })
+
+  test('ไม่มีคำว่า off = ไม่มีอะไรถูกปิด', async () => {
+    for (const from of [DEFAULTS, OFF_ALL]) {
+      expect(apply(from, parseCommand('bar')).bar).toBe(true)
+      expect(apply(from, parseCommand('handoff')).handoff).toBe(true)
+      expect(apply(from, parseCommand('fail')).parts.fail).toBe(true)
+    }
+  })
+
+  test('จังหวะที่ปิดไว้เองยังปิดอยู่ แต่ถ้าปิดครบทุกจังหวะ เปิดแล้วต้องมีเสียง', async () => {
+    const noFail = { ...DEFAULTS, parts: { ...DEFAULTS.parts, fail: false } }
+    expect(apply(noFail, parseCommand(''))).toEqual(noFail)
+    const silent = { ...DEFAULTS, parts: { done: false, ask: false, perm: false, fail: false } }
+    expect(apply(silent, parseCommand(''))).toEqual(DEFAULTS)
+  })
+
+  test('คำสั่งจริง: เปิดแล้วบอกสถานะ และจำค่าไว้', async ($, on) => {
+    const clock = mock.clock(on, { now: 1 })
+    mock.store(on, {})
+    on('fs.exists', () => ({ value: false }))
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('command.register', ($, e) => ({ value: { command: e.name } }))
+    const run = async (args: string) => (await $.command.run({ command: 'cv-noti', args, ...RUN })).text ?? ''
+    await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' })
+    await clock.settle()
+
+    // ติดตั้งครั้งแรก: เปิดครบโดยไม่ต้องพิมพ์อะไร
+    expect(await run('status')).not.toContain('⬜')
+
+    const again = await run('')
+    expect(again).toContain('เปิดอยู่แล้ว')
+    expect(again).toContain('แถบ usage')
+    expect(again).not.toContain('⬜')
+
+    expect(await run('off')).toContain('ปิด copvang-notify แล้ว')
+    const closed = await run('status')
+    expect(closed).toContain('🔕')
+    expect(closed).toContain('⬜ แถบ usage')
+    expect(closed).toContain('⬜ ส่งต่องาน')
+
+    const opened = await run('')
+    expect(opened).toContain('เปิด copvang-notify แล้ว')
+    expect(opened).not.toContain('⬜')
+    expect(await run('status')).not.toContain('⬜')
   })
 })
 
@@ -135,8 +192,8 @@ describe('register', () => {
     // Agent ย่อยเสร็จ ไม่มีเสียงแล้ว (ตัดออก 0.2.0)
     expect((await $.command.run({ command: 'cv-noti', args: 'agent on', ...RUN })).text).toContain('ไม่รู้จัก')
 
-    // /cv-noti ปิดทั้งหมด → เงียบ
-    const off = await $.command.run({ command: 'cv-noti', args: '', ...RUN })
+    // /cv-noti off ปิดทั้งหมด → เงียบ
+    const off = await $.command.run({ command: 'cv-noti', args: 'off', ...RUN })
     expect(off.text).toContain('ปิด')
     await clock.advance(60_000)
     await $.classic.Stop({ stop_hook_active: false, background_tasks: [], session_crons: [] })

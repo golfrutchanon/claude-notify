@@ -12,16 +12,16 @@
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
 //
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
-// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar เปิด-ปิด
+// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar on|off
 //
 // ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชท
-// ไม่ล้างแชทเอง · /cv-noti handoff เปิด-ปิด
+// ไม่ล้างแชทเอง · /cv-noti handoff on|off
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import {
   DEFAULTS, HELP, LABEL, MAC_DIR, SEQUENCE, SOUND_NAME, TONES, WIN_DIR,
-  apply, isOn, parseCommand, settingsOf, statusText, windowsPlayCommand,
+  apply, isOn, openedText, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
 import { GIT_COMMANDS, filesSection, firstMessage, gitSection, handoffPath, handoffPrompt, isCompacted, isComplete, isSkipped, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
@@ -445,16 +445,16 @@ export const register: Register = on => {
     await resetHandoff($).catch(quiet)
     await detectPlatform($)
     await loadSettings($)
-    // แถบ usage: วาดทันที แล้วเดินเวลารีเซ็ตทุก 1 นาที
+    // แถบ usage: วาดทันที แล้วเดินเวลารีเซ็ตทุก 1 นาที · อ่านค่าตั้งใหม่ด้วย เผื่อเปิดหรือปิดจากแชทอื่น
     ticker?.cancel()
-    ticker = $.clock.every(60_000, () => void refreshBar($))
+    ticker = $.clock.every(60_000, () => void loadSettings($).then(() => refreshBar($)))
     watcher?.cancel()
     watcher = $.clock.every(1000, () => void watchChat($))
     seenTokens = (await $.session.usage().catch(quiet))?.context.tokens
     await refreshBar($)
     await $.command.register({
       name: 'cv-noti',
-      description: 'เปิด-ปิดเสียงแจ้งเตือน · /cv-noti bar แถบ % · /cv-noti handoff now ส่งงานไปแชทใหม่ · /cv-noti status ดูค่าที่ตั้ง',
+      description: 'เปิดเสียง แถบ % และส่งต่องาน แล้วบอกสถานะ · /cv-noti off ปิดทั้งหมด · /cv-noti handoff now ส่งงานไปแชทใหม่',
       argumentHint: '[test | status | on | off | bar | handoff | <จังหวะ> on|off]',
       immediate: true,
     }).catch(quiet)
@@ -492,7 +492,7 @@ export const register: Register = on => {
       return {
         text: s.bar
           ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5H · 7D พร้อมเวลารีเซ็ต)'
-          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /cv-noti bar เพื่อเปิด',
+          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /cv-noti bar on เพื่อเปิด',
       }
     }
     if (cmd.kind === 'handoff') {
@@ -500,18 +500,18 @@ export const register: Register = on => {
       return {
         text: s.handoff
           ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 80% เก็บสรุปเป็นไฟล์ · ใกล้เต็มจะมีปุ่มล้างแชทขึ้นเหนือช่องพิมพ์'
-          : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff เพื่อเปิด',
+          : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff on เพื่อเปิด',
       }
     }
     if (cmd.kind === 'part') {
       const isPartOn = s.parts[cmd.part]
       return { text: `${isPartOn ? '✅ เปิด' : '⬜ ปิด'}เสียง: ${LABEL[cmd.part]}${isPartOn && !now.enabled ? '\n(เปิดสวิตช์ใหญ่ให้แล้วด้วย)' : ''}` }
     }
-    return {
-      text: s.enabled
-        ? '🔔 เปิดเสียงแจ้งเตือนแล้ว · /cv-noti status ดูรายละเอียด'
-        : '🔕 ปิดเสียงแจ้งเตือนทั้งหมดแล้ว · พิมพ์ /cv-noti อีกครั้งเพื่อเปิด',
-    }
+    // /cv-noti (on) หรือ /cv-noti off: มีผลกับแถบและส่งต่องานด้วย
+    await refreshBar($)
+    if (s.enabled) return { text: openedText(now, s) }
+    await update($, offer, () => null)
+    return { text: '🔕 ปิด copvang-notify แล้ว (เสียง · แถบ % · ส่งต่องาน) · พิมพ์ /cv-noti เพื่อเปิด' }
   })
 
   // ตัวเลข usage ขยับ (หลังแต่ละรอบ หรือโควตาขยับ 1%): วาดแถบใหม่
