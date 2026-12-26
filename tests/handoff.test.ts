@@ -12,7 +12,7 @@ const USAGE = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, c
 
 describe('handoff logic', () => {
   test('เขียนสรุปที่ 80% แล้วทุก 5% · % ลดฮวบ = แชทถูกย่อ', async () => {
-    const m = { write: 80, offer: 90 }
+    const m = { write: 80, offer: 70 }
     expect([79, 80, 95].map(p => shouldWrite(p, 0, m))).toEqual([false, true, true])
     expect([84, 85].map(p => shouldWrite(p, 80, m))).toEqual([false, true])
     expect([84, 85, 93].map(p => isCompacted(p, 90))).toEqual([true, false, false])
@@ -21,13 +21,15 @@ describe('handoff logic', () => {
   test('ถามก่อนแอปย่อแชทเองเสมอ (จุดย่อวัดจาก Claude Code จริง)', async () => {
     const at = (rawMaxTokens: number, autoCompactThreshold?: number) =>
       marksOf({ window: 1_000_000, breakdown: { rawMaxTokens, autoCompactThreshold } })
-    expect(at(1_000_000, 967_000)).toEqual({ write: 80, offer: 90 })
-    expect(at(400_000, 367_000)).toEqual({ write: 80, offer: 86 })
-    expect(at(300_000, 267_000)).toEqual({ write: 79, offer: 84 })
-    expect(at(200_000, 167_000)).toEqual({ write: 73, offer: 78 })
+    expect(at(1_000_000, 967_000)).toEqual({ write: 80, offer: 70 })
+    expect(at(400_000, 367_000)).toEqual({ write: 80, offer: 70 })
+    expect(at(300_000, 267_000)).toEqual({ write: 79, offer: 70 })
+    expect(at(200_000, 167_000)).toEqual({ write: 73, offer: 70 })
+    // แอปย่อเร็วมาก: ปุ่มต้องเลื่อนลงมาขึ้นก่อนแอปย่อ
+    expect(at(100_000, 67_000)).toEqual({ write: 57, offer: 62 })
     // ปิดการย่อเอง หรือไม่รู้จุดย่อ
-    expect(at(1_000_000)).toEqual({ write: 80, offer: 90 })
-    expect(marksOf({ window: 200_000 })).toEqual({ write: 80, offer: 90 })
+    expect(at(1_000_000)).toEqual({ write: 80, offer: 70 })
+    expect(marksOf({ window: 200_000 })).toEqual({ write: 80, offer: 70 })
   })
 
   test('ไฟล์อยู่นอกโปรเจกต์ แยกตามแชท ใช้ได้ทั้ง Mac และ Windows', async () => {
@@ -136,17 +138,22 @@ describe('handoff in the chat', () => {
     return { log, state, turn, press, band, clock, ui }
   }
 
-  test('80% เก็บไฟล์เงียบๆ · 90% ถาม · กดแล้วล้างแชทและส่งสรุปต่อ', async ($, on) => {
+  test('70% ขึ้นปุ่มโดยยังไม่สรุป · 80% เก็บไฟล์เอง · กดแล้วล้างแชทและส่งสรุปต่อ', async ($, on) => {
     const c = await chat($, on)
+    await c.turn(69)
+    expect(await c.band()).toBeUndefined()
+    await c.turn(70)
+    expect(await c.band()).toContain('70%')
+    // ขึ้นปุ่มอย่างเดียว ยังไม่เสียโควตาสรุป
     await c.turn(79)
     expect(c.log.forks).toBe(0)
     await c.turn(81)
+    expect(c.log.toasts.join()).toContain('เก็บสรุปงานไว้เป็นไฟล์แล้ว')
     expect(c.log.files[FILE]).toContain('## ขั้นต่อไป')
     // แนบสถานะ git จริง ไม่ใช่แค่ที่ Claude จำได้
     expect(c.log.files[FILE]).toContain('## feat/x\n M a.ts')
     expect(c.log.files[FILE]).toContain('abc123')
     expect(c.log.listed).toEqual([])
-    expect(await c.band()).toBeUndefined()
     await c.turn(83)
     expect(c.log.forks).toBe(1)
     await c.turn(91)
@@ -313,13 +320,13 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('เพดานแชทเล็ก: ถามก่อนแอปย่อเอง ไม่รอถึง 90%', async ($, on) => {
-    const c = await chat($, on, { compactAt: 167_000 })
-    await c.turn(74)
+  test('เพดานแชทเล็ก: ขึ้นปุ่มและเก็บสรุปก่อนแอปย่อเอง', async ($, on) => {
+    const c = await chat($, on, { compactAt: 134_000 })
+    await c.turn(58)
     expect(c.log.files[FILE]).toContain('ขั้นต่อไป')
     expect(await c.band()).toBeUndefined()
-    await c.turn(79)
-    expect(await c.band()).toContain('79%')
+    await c.turn(62)
+    expect(await c.band()).toContain('62%')
     await c.ui.unmount()
   })
 

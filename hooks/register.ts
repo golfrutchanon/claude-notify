@@ -14,7 +14,7 @@
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
 // วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar on|off
 //
-// ส่งต่องาน: แชทถึงราว 80% เขียนสรุปเก็บเป็นไฟล์ · ราว 90% (ก่อนแอปย่อแชทเอง) ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชท
+// ส่งต่องาน: แชทถึงราว 70% ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชท · ราว 80% เขียนสรุปเก็บเป็นไฟล์สำรองเอง
 // ไม่ล้างแชทเอง · /cv-noti handoff on|off
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
@@ -231,13 +231,13 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
     const { context } = await $.session.usage({ breakdown: 'summary' })
     const percent = Math.round(contextPercent(context) ?? 0)
     const marks = marksOf(context)
-    if (percent < marks.write && !force) return await resetHandoff($)
+    if (percent < Math.min(marks.write, marks.offer) && !force) return await resetHandoff($)
     const willOffer = force || percent >= marks.offer
     if (force || shouldWrite(percent, savedAt, marks)) {
       const made = await writeSummary($)
       if (made) {
         savedAt = percent
-        if (!willOffer) $.ui.toast(`📝 แชทใช้ไป ${percent}% · ${made.path ? 'เก็บสรุปงานไว้เป็นไฟล์แล้ว' : 'สรุปงานไว้แล้ว แต่เก็บเป็นไฟล์ไม่ได้'}`)
+        if (!force) $.ui.toast(`📝 แชทใช้ไป ${percent}% · ${made.path ? 'เก็บสรุปงานไว้เป็นไฟล์แล้ว' : 'สรุปงานไว้แล้ว แต่เก็บเป็นไฟล์ไม่ได้'}`)
       } else if (force) {
         $.ui.toast('⚠️ ยังสรุปงานไม่ได้ ลองใหม่หลัง Claude ตอบจบ')
         return
@@ -499,7 +499,7 @@ export const register: Register = on => {
       if (!s.handoff) await update($, offer, () => null)
       return {
         text: s.handoff
-          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 80% เก็บสรุปเป็นไฟล์ · ใกล้เต็มจะมีปุ่มล้างแชทขึ้นเหนือช่องพิมพ์'
+          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 70% มีปุ่มล้างแชทขึ้นเหนือช่องพิมพ์ · ราว 80% เก็บสรุปเป็นไฟล์ให้เอง'
           : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff on เพื่อเปิด',
       }
     }
