@@ -12,16 +12,18 @@
 // จึงทำงานได้ทั้งใน Terminal และแอป Claude Desktop · หาไฟล์ไม่เจอ = เงียบ ไม่ error
 //
 // แถบ usage: แชท (Context Window) = % ที่ใช้ไปของแชท · 5H · 7D (โควตา) พร้อมเวลารีเซ็ต
-// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า · /cv-noti bar on|off
+// วาดในช่องขวาล่างข้างชื่อโมเดล (SessionMode) บรรทัดเดียว ไม่มีชื่อมอสนำหน้า
 //
 // ส่งต่องาน: แชทถึงราว 70% ขึ้นแถบเหนือช่องพิมพ์ให้กดล้างแชท · ราว 80% เขียนสรุปเก็บเป็นไฟล์สำรองเอง
-// ไม่ล้างแชทเอง · /cv-noti handoff on|off
+// ไม่ล้างแชทเอง: ต้องกดปุ่ม หรือพิมพ์ /cv-noti handoff
+//
+// เปิดปิดพร้อมกันทั้งมอสด้วย /cv-noti และ /cv-noti off ไม่มีเปิดปิดแยกส่วน
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer } from 'claude-code'
 
 import {
-  DEFAULTS, HELP, LABEL, MAC_DIR, SEQUENCE, SOUND_NAME, TONES, WIN_DIR,
-  apply, isOn, openedText, parseCommand, settingsOf, statusText, windowsPlayCommand,
+  DEFAULTS, LABEL, MAC_DIR, SEQUENCE, SOUND_NAME, TONES, WIN_DIR,
+  helpText, openedText, parseCommand, settingsOf, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
 import { GIT_COMMANDS, LOADING_MS, filesSection, firstMessage, gitSection, handoffPath, handoffPrompt, isCompacted, isComplete, isSkipped, loadingText, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
@@ -56,7 +58,7 @@ const shown = atom({ plugin: 'copvang-notify', key: 'meters' } as const, [] as M
 /** คำนวณช่องใหม่จากค่าล่าสุด · ปิดอยู่หรือยังไม่มีข้อมูล = ว่าง (ช่องขวาล่างกลับเป็นของแอป) */
 async function paintBar($: EngineInterface): Promise<void> {
   try {
-    const next = settings.bar && usage ? meters(usage, await $.clock.now()) : []
+    const next = settings.enabled && usage ? meters(usage, await $.clock.now()) : []
     await update($, shown, () => next)
   } catch {
     // แถบต้องไม่ทำให้งานของ Claude สะดุด
@@ -67,7 +69,10 @@ async function paintBar($: EngineInterface): Promise<void> {
 async function refreshBar($: EngineInterface): Promise<void> {
   try {
     const asked = await read($, offer)
-    if (settings.bar || settings.handoff || asked) {
+    if (!settings.enabled) {
+      // ปิดมอสแล้ว (แชทนี้หรือแชทอื่น): แถบที่ค้างอยู่ต้องหายด้วย · กำลังส่งต่องานอยู่ให้ทำจนจบ
+      if (asked?.stage === 'offer') await resetHandoff($)
+    } else {
       const u = await $.session.usage({ breakdown: 'summary' })
       usage = { contextPercent: contextPercent(u.context), rateLimits: u.rateLimits }
       // แถบล้างแชทค้างอยู่: ให้ % ตรงกับแถบล่างเสมอ · แชทถูกย่อแล้วก็หายไปเอง
@@ -76,7 +81,7 @@ async function refreshBar($: EngineInterface): Promise<void> {
       else if (percent > 0) {
         // ถึงจุดแล้วขึ้นแถบเลย ไม่รอ Claude ตอบจบ: รอบยาวๆ แอปอาจย่อแชทไปก่อน และหลัง reload ไม่มีรอบให้จบ
         // ไม่มี tokens = เพิ่งย่อหรือล้างแชท ตัวเลขยังเป็นค่าประมาณ ห้ามขึ้นแถบจากค่านี้
-        const isDue = settings.handoff && u.context.tokens !== undefined && percent >= marksOf(u.context).offer
+        const isDue = u.context.tokens !== undefined && percent >= marksOf(u.context).offer
         await update($, offer, o =>
           o?.stage === 'offer' ? { ...o, percent } : o === null && isDue ? { stage: 'offer' as const, percent, hasBackground } : o)
       }
@@ -230,29 +235,25 @@ async function makeSummary($: EngineInterface, previous?: string): Promise<typeo
   }
 }
 
-/** หลังตอบจบแต่ละรอบ: ดู % แล้วเขียนสรุปหรือถาม · force = ผู้ใช้สั่ง /cv-noti handoff now */
-async function checkHandoff($: EngineInterface, force = false): Promise<void> {
+/** หลังตอบจบแต่ละรอบ: ดู % แล้วเก็บสรุปหรือขึ้นแถบ */
+async function checkHandoff($: EngineInterface): Promise<void> {
   try {
-    if (!force && !(await loadSettings($)).handoff) return
+    if (!(await loadSettings($)).enabled) return
     if ((await read($, offer))?.stage === 'working') return
     const turn = turns
     const { context } = await $.session.usage({ breakdown: 'summary' })
     const percent = Math.round(contextPercent(context) ?? 0)
     const marks = marksOf(context)
-    if (percent < Math.min(marks.write, marks.offer) && !force) return await resetHandoff($)
-    const willOffer = force || percent >= marks.offer
-    if (force || shouldWrite(percent, savedAt, marks)) {
+    if (percent < Math.min(marks.write, marks.offer)) return await resetHandoff($)
+    if (shouldWrite(percent, savedAt, marks)) {
       const made = await writeSummary($)
       if (made) {
         savedAt = percent
-        if (!force) $.ui.toast(`📝 แชทใช้ไป ${percent}% · ${made.path ? 'เก็บสรุปงานไว้เป็นไฟล์แล้ว' : 'สรุปงานไว้แล้ว แต่เก็บเป็นไฟล์ไม่ได้'}`)
-      } else if (force) {
-        $.ui.toast('⚠️ ยังสรุปงานไม่ได้ ลองใหม่หลัง Claude ตอบจบ')
-        return
+        $.ui.toast(`📝 แชทใช้ไป ${percent}% · ${made.path ? 'เก็บสรุปงานไว้เป็นไฟล์แล้ว' : 'สรุปงานไว้แล้ว แต่เก็บเป็นไฟล์ไม่ได้'}`)
       }
     }
     // ผู้ใช้ส่งข้อความใหม่ไปแล้ว: รอถามตอนจบรอบนั้น · กดล้างแชทไปแล้วระหว่างเขียน: ห้ามถามซ้ำ
-    if (willOffer && turn === turns)
+    if (percent >= marks.offer && turn === turns)
       await update($, offer, o => (o?.stage === 'working' ? o : { stage: 'offer' as const, percent, hasBackground }))
   } catch {
     // ส่งต่องานต้องไม่ทำให้งานของ Claude สะดุด
@@ -265,12 +266,12 @@ async function checkHandoff($: EngineInterface, force = false): Promise<void> {
 async function isBusy($: EngineInterface): Promise<boolean> {
   const status = (await $.session.info().catch(quiet))?.state?.status
   if (status === undefined || status === 'idle') return false
-  $.ui.toast('Claude หรือ Agent ย่อยยังทำงานอยู่ จึงยังไม่ล้างแชท รอจบแล้วกดใหม่')
+  $.ui.toast('Claude หรือ Agent ย่อยยังทำงานอยู่ จึงยังไม่ล้างแชท รอจบแล้วลองใหม่')
   return true
 }
 
-/** ผู้ใช้กดปุ่ม: สรุปตอนนั้นเสมอ (ต่อจากไฟล์เดิมถ้ามี) → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
-async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void> {
+/** ผู้ใช้กดปุ่มหรือพิมพ์ /cv-noti handoff: สรุปตอนนั้นเสมอ (ต่อจากไฟล์เดิมถ้ามี) → ล้างแชท → ส่งสรุปเข้าแชทใหม่ */
+async function clearAndContinue($: EngineInterface, asked: Offer | null): Promise<void> {
   const turn = turns
   let message: string | undefined
   let isCleared = false
@@ -304,7 +305,7 @@ async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void>
   } finally {
     loading.cancel()
     await update($, frame, () => 0).catch(quiet)
-    // ยังไม่ได้ล้างแชท: แถบอยู่ต่อให้กดใหม่ได้
+    // ยังไม่ได้ล้างแชท: แถบเดิม (ถ้ามี) อยู่ต่อให้กดใหม่ได้
     await update($, offer, () => (isCleared ? null : asked)).catch(quiet)
   }
 }
@@ -425,7 +426,7 @@ async function playOnWindows($: EngineInterface, paths: readonly string[]): Prom
 /** เสียงตามค่าตั้ง · เสียงหลักไม่ซ้อนกัน (ถาม + ขออนุญาต พร้อมกันจะดังชุดเดียว) */
 async function ring($: EngineInterface, part: Part): Promise<void> {
   try {
-    if (!isOn(await loadSettings($), part)) return
+    if (!(await loadSettings($)).enabled) return
     if (SEQUENCE[part].length > 1) {
       const now = await $.clock.now()
       if (now < mainBusyUntil) return
@@ -465,8 +466,8 @@ export const register: Register = on => {
     await refreshBar($)
     await $.command.register({
       name: 'cv-noti',
-      description: 'เปิดเสียง แถบ % และส่งต่องาน แล้วบอกสถานะ · /cv-noti off ปิดทั้งหมด · /cv-noti handoff now ส่งงานไปแชทใหม่',
-      argumentHint: '[test | status | on | off | bar | handoff | <จังหวะ> on|off]',
+      description: 'เปิดเสียง แถบ % และส่งต่องาน · /cv-noti off ปิดทั้งมอส · /cv-noti handoff ส่งงานไปแชทใหม่ทันที',
+      argumentHint: '[off | handoff | test]',
       immediate: true,
     }).catch(quiet)
     // เตรียมเสียงหลักไว้ก่อน จะได้ดังทันทีตอนต้องใช้
@@ -484,45 +485,25 @@ export const register: Register = on => {
         text: [
           '🔊 กำลังเล่นทุกเสียงตามลำดับ (ราว 10 วินาที):',
           ...order.map((p, i) => `  ${i + 1}. ${SOUND_NAME[p]} — ${LABEL[p]}${p === 'done' ? ' / ถามคำถาม / ขออนุญาต' : ''}`),
-          now.enabled ? '' : '⚠️ ตอนนี้เสียงปิดอยู่ (ทดสอบดังได้) · พิมพ์ /cv-noti เพื่อเปิดใช้งานจริง',
+          now.enabled ? '' : '⚠️ ตอนนี้มอสปิดอยู่ (ทดสอบดังได้) · พิมพ์ /cv-noti เพื่อเปิดใช้งานจริง',
         ].filter(Boolean).join('\n'),
       }
     }
-    if (cmd.kind === 'handoffNow') {
-      // เริ่มจากตัวตั้งเวลา เพราะคำสั่งต้องจบก่อน
-      $.clock.after(300, () => void checkHandoff($, true))
-      return { text: '📝 กำลังสรุปงาน เสร็จแล้วปุ่มล้างแชทจะขึ้นเหนือช่องพิมพ์' }
-    }
-    if (cmd.kind === 'status') return { text: statusText(now) }
-    if (cmd.kind === 'help') return { text: HELP }
-    if (cmd.kind === 'unknown') return { text: `ไม่รู้จัก "${cmd.word}"\n${HELP}` }
-    const s = apply(now, cmd)
-    await saveSettings($, s)
-    if (cmd.kind === 'bar') {
-      await refreshBar($)
-      return {
-        text: s.bar
-          ? '📊 เปิดแถบ usage ที่แถบล่างแล้ว (แชท · 5H · 7D พร้อมเวลารีเซ็ต)'
-          : '⬜ ปิดแถบ usage ที่แถบล่างแล้ว · /cv-noti bar on เพื่อเปิด',
-      }
-    }
     if (cmd.kind === 'handoff') {
-      if (!s.handoff) await update($, offer, () => null)
+      const before = await read($, offer)
+      if (before?.stage === 'working') return { text: '📝 กำลังส่งต่องานอยู่แล้ว รอสักครู่' }
+      await update($, offer, () => ({ stage: 'working' as const, percent: before?.percent ?? 0, hasBackground }))
+      // เริ่มจากตัวตั้งเวลา เพราะคำสั่งต้องจบก่อน
+      $.clock.after(300, () => void clearAndContinue($, before))
       return {
-        text: s.handoff
-          ? '📝 เปิดส่งต่องานแล้ว · แชทถึงราว 70% มีปุ่มล้างแชทขึ้นเหนือช่องพิมพ์ · ราว 80% เก็บสรุปเป็นไฟล์ให้เอง'
-          : '⬜ ปิดส่งต่องานแล้ว · /cv-noti handoff on เพื่อเปิด',
+        text: `📝 กำลังสรุปงาน เสร็จแล้วจะล้างแชท และเริ่มแชทใหม่ทำงานต่อให้เอง${hasBackground ? '\n⚠️ มีงานเบื้องหลังค้าง แชทใหม่อาจไม่ได้รับแจ้งเมื่องานนั้นจบ' : ''}`,
       }
     }
-    if (cmd.kind === 'part') {
-      const isPartOn = s.parts[cmd.part]
-      return { text: `${isPartOn ? '✅ เปิด' : '⬜ ปิด'}เสียง: ${LABEL[cmd.part]}${isPartOn && !now.enabled ? '\n(เปิดสวิตช์ใหญ่ให้แล้วด้วย)' : ''}` }
-    }
-    // /cv-noti (on) หรือ /cv-noti off: มีผลกับแถบและส่งต่องานด้วย
+    if (cmd.kind === 'help') return { text: helpText(now) }
+    if (cmd.kind === 'unknown') return { text: `ไม่รู้จัก "${cmd.word}"\n${helpText(now)}` }
+    await saveSettings($, { enabled: cmd.value })
     await refreshBar($)
-    if (s.enabled) return { text: openedText(now, s) }
-    await update($, offer, () => null)
-    return { text: '🔕 ปิด copvang-notify แล้ว (เสียง · แถบ % · ส่งต่องาน) · พิมพ์ /cv-noti เพื่อเปิด' }
+    return { text: cmd.value ? openedText(now) : '🔕 ปิด copvang-notify แล้ว (เสียง · แถบ % · ส่งต่องาน) · พิมพ์ /cv-noti เพื่อเปิด' }
   })
 
   // ตัวเลข usage ขยับ (หลังแต่ละรอบ หรือโควตาขยับ 1%): วาดแถบใหม่

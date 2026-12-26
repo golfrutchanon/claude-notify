@@ -1,6 +1,6 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULTS, apply, parseCommand, settingsOf, windowsPlayCommand } from '../hooks/logic.ts'
+import { parseCommand, settingsOf, windowsPlayCommand } from '../hooks/logic.ts'
 import { buildClips, fromBase64, parseAiff, parseWav, toBase64 } from '../hooks/sound.ts'
 
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -57,51 +57,27 @@ describe('sound', () => {
 
 describe('logic', () => {
   test('คำสั่ง /cv-noti ภาษาไทยและอังกฤษ', async () => {
-    expect(parseCommand('')).toEqual({ kind: 'all', value: true })
-    expect(parseCommand('  ')).toEqual({ kind: 'all', value: true })
+    for (const on of ['', '  ', 'on', 'เปิด']) expect(parseCommand(on)).toEqual({ kind: 'switch', value: true })
+    for (const off of ['off', 'ปิด']) expect(parseCommand(off)).toEqual({ kind: 'switch', value: false })
+    for (const go of ['handoff', 'ส่งต่อ', 'ส่งต่องาน', 'handoff now', 'ส่งต่อ เลย']) expect(parseCommand(go)).toEqual({ kind: 'handoff' })
     expect(parseCommand('test')).toEqual({ kind: 'test' })
-    expect(parseCommand('fail off')).toEqual({ kind: 'part', part: 'fail', value: false })
-    expect(parseCommand('done on')).toEqual({ kind: 'part', part: 'done', value: true })
-    expect(parseCommand('ถาม ปิด')).toEqual({ kind: 'part', part: 'ask', value: false })
-    expect(parseCommand('agent on').kind).toBe('unknown')
-    expect(parseCommand('ปิด')).toEqual({ kind: 'all', value: false })
+    for (const look of ['status', 'สถานะ', 'help']) expect(parseCommand(look)).toEqual({ kind: 'help' })
     expect(parseCommand('blah').kind).toBe('unknown')
+  })
 
-    let s = apply(DEFAULTS, { kind: 'all', value: false })
-    expect(s.enabled).toBe(false)
-    s = apply(s, { kind: 'part', part: 'fail', value: true })
-    expect(s.enabled).toBe(true)
-    expect(s.parts.fail).toBe(true)
-    expect(settingsOf({ parts: { fail: false, bogus: 1 } }).parts).toEqual({ ...DEFAULTS.parts, fail: false })
-    expect(settingsOf('junk')).toEqual(DEFAULTS)
+  test('คำสั่งแยกส่วนของรุ่นเก่า: ไม่เปลี่ยนอะไร · handoff off ห้ามกลายเป็นส่งต่องาน', async () => {
+    for (const old of ['handoff off', 'handoff on', 'ส่งต่อ ปิด', 'bar off', 'bar', 'fail off', 'ถาม ปิด'])
+      expect(parseCommand(old)).toEqual({ kind: 'unknown', word: old })
+  })
+
+  test('ค่าที่เก็บจากรุ่นเก่า: เหลือสวิตช์เดียว ส่วนที่เคยปิดแยกกลับมาเปิด · เคยปิดเสียงไว้ยังเงียบ', async () => {
+    expect(settingsOf({ enabled: true, parts: { fail: false }, bar: false, handoff: false })).toEqual({ enabled: true })
+    expect(settingsOf({ enabled: false, bar: true, handoff: true })).toEqual({ enabled: false })
+    expect(settingsOf('junk')).toEqual({ enabled: true })
   })
 })
 
 describe('เปิดง่าย ปิดต้องพิมพ์ off', () => {
-  const OFF_ALL = { ...DEFAULTS, enabled: false, bar: false, handoff: false }
-
-  test('/cv-noti เปิดทั้ง Mod · พิมพ์ซ้ำไม่ปิด · off ปิดทั้ง Mod', async () => {
-    expect(apply(OFF_ALL, parseCommand(''))).toEqual(DEFAULTS)
-    expect(apply(DEFAULTS, parseCommand(''))).toEqual(DEFAULTS)
-    expect(apply({ ...DEFAULTS, bar: false }, parseCommand('on'))).toEqual(DEFAULTS)
-    expect(apply(DEFAULTS, parseCommand('off'))).toEqual(OFF_ALL)
-  })
-
-  test('ไม่มีคำว่า off = ไม่มีอะไรถูกปิด', async () => {
-    for (const from of [DEFAULTS, OFF_ALL]) {
-      expect(apply(from, parseCommand('bar')).bar).toBe(true)
-      expect(apply(from, parseCommand('handoff')).handoff).toBe(true)
-      expect(apply(from, parseCommand('fail')).parts.fail).toBe(true)
-    }
-  })
-
-  test('จังหวะที่ปิดไว้เองยังปิดอยู่ แต่ถ้าปิดครบทุกจังหวะ เปิดแล้วต้องมีเสียง', async () => {
-    const noFail = { ...DEFAULTS, parts: { ...DEFAULTS.parts, fail: false } }
-    expect(apply(noFail, parseCommand(''))).toEqual(noFail)
-    const silent = { ...DEFAULTS, parts: { done: false, ask: false, perm: false, fail: false } }
-    expect(apply(silent, parseCommand(''))).toEqual(DEFAULTS)
-  })
-
   test('คำสั่งจริง: เปิดแล้วบอกสถานะ และจำค่าไว้', async ($, on) => {
     const clock = mock.clock(on, { now: 1 })
     mock.store(on, {})
@@ -113,23 +89,21 @@ describe('เปิดง่าย ปิดต้องพิมพ์ off', ()
     await clock.settle()
 
     // ติดตั้งครั้งแรก: เปิดครบโดยไม่ต้องพิมพ์อะไร
-    expect(await run('status')).not.toContain('⬜')
+    expect(await run('status')).toContain('เปิดอยู่')
 
+    // พิมพ์ซ้ำไม่ปิด และบอกครบว่าเปิดอะไรบ้าง
     const again = await run('')
     expect(again).toContain('เปิดอยู่แล้ว')
-    expect(again).toContain('แถบ usage')
-    expect(again).not.toContain('⬜')
+    for (const part of ['เสียง', 'แถบ %', 'ส่งต่องาน']) expect(again).toContain(part)
 
     expect(await run('off')).toContain('ปิด copvang-notify แล้ว')
-    const closed = await run('status')
-    expect(closed).toContain('🔕')
-    expect(closed).toContain('⬜ แถบ usage')
-    expect(closed).toContain('⬜ ส่งต่องาน')
+    expect(await run('status')).toContain('ปิดอยู่')
+    // ดูวิธีใช้หรือพิมพ์คำสั่งเก่า ต้องไม่เปิดเอง
+    expect(await run('bar on')).toContain('ไม่รู้จัก "bar on"')
+    expect(await run('status')).toContain('ปิดอยู่')
 
-    const opened = await run('')
-    expect(opened).toContain('เปิด copvang-notify แล้ว')
-    expect(opened).not.toContain('⬜')
-    expect(await run('status')).not.toContain('⬜')
+    expect(await run('')).toContain('เปิด copvang-notify แล้ว')
+    expect(await run('status')).toContain('เปิดอยู่')
   })
 })
 
@@ -201,7 +175,7 @@ describe('register', () => {
     expect(played).toHaveLength(3)
 
     const status = await $.command.run({ command: 'cv-noti', args: 'status', ...RUN })
-    expect(status.text).toContain('ปิดทั้งหมด')
+    expect(status.text).toContain('ปิดอยู่')
 
     // /cv-noti test ดังแม้ปิดอยู่: เสียงหลัก + 4 เสียงสั้น
     const t = await $.command.run({ command: 'cv-noti', args: 'test', ...RUN })

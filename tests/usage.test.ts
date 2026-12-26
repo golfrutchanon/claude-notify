@@ -1,6 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
 import { contextPercent, countdown, levelOf, limitName, litCells, longCountdown, meters, usageLine } from '../hooks/usage.ts'
 
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -67,23 +66,11 @@ describe('usage line', () => {
     expect(list[0]).toEqual({ name: 'แชท', percent: 47, lit: 1, level: 'normal' })
     expect(usageLine(meters({ rateLimits: [] }, NOW))).toBeUndefined()
   })
-
-  test('คำสั่ง /cv-noti bar และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
-    expect(parseCommand('bar')).toEqual({ kind: 'bar' })
-    expect(parseCommand('bar off')).toEqual({ kind: 'bar', value: false })
-    expect(parseCommand('แถบ เปิด')).toEqual({ kind: 'bar', value: true })
-    expect(apply(DEFAULTS, { kind: 'bar' }).bar).toBe(true)
-    // ปิดแถบไม่แตะเสียง
-    expect(apply(DEFAULTS, { kind: 'bar', value: false }).enabled).toBe(true)
-    // ค่าที่เก็บจาก v0.2.0 ไม่มี bar → เปิดไว้
-    expect(settingsOf({ enabled: false, parts: {} }).bar).toBe(true)
-    expect(settingsOf({ bar: false }).bar).toBe(false)
-  })
 })
 
 describe('usage bar in the footer', () => {
   for (const surface of ['terminal', 'desktop'] as const) {
-    test(`${surface}: วาดในช่องขวาล่างบรรทัดเดียว ขยับตามตัวเลข เวลาเดินทุกนาที และ /cv-noti bar ปิด-เปิดได้`, async ($, on) => {
+    test(`${surface}: วาดในช่องขวาล่างบรรทัดเดียว ขยับตามตัวเลข เวลาเดินทุกนาที และปิด-เปิดพร้อมมอส`, async ($, on) => {
       const clock = mock.clock(on, { now: NOW })
       mock.store(on, {})
       let fiveHour = { kind: 'five_hour', percentUsed: 10, resetsAt: iso(NOW + 2 * HOUR) }
@@ -134,13 +121,13 @@ describe('usage bar in the footer', () => {
       expect(await line()).toContain('25% 1ชม')
 
       // ปิดแถบ → ช่องกลับเป็นของแอป
-      const off = await $.command.run({ command: 'cv-noti', args: 'bar off', ...RUN })
-      expect(off.text).toContain('ปิดแถบ')
+      const off = await $.command.run({ command: 'cv-noti', args: 'off', ...RUN })
+      expect(off.text).toContain('ปิด copvang-notify แล้ว')
       expect(await line()).toBeUndefined()
 
       // เปิดกลับ → วาดทันที
-      const back = await $.command.run({ command: 'cv-noti', args: 'bar on', ...RUN })
-      expect(back.text).toContain('เปิดแถบ')
+      const back = await $.command.run({ command: 'cv-noti', args: '', ...RUN })
+      expect(back.text).toContain('เปิด copvang-notify แล้ว')
       expect(await line()).toContain('25%')
       await ui.unmount()
     })
@@ -203,7 +190,7 @@ describe('usage bar in the footer', () => {
 
   test('เปิดหรือปิดจากแชทอื่น: แชทนี้ตามเองใน 1 นาที', async ($, on) => {
     const clock = mock.clock(on, { now: NOW })
-    let saved = { ...DEFAULTS, enabled: false, bar: false, handoff: false }
+    let saved = { enabled: false }
     on('store.get', () => ({ value: saved }))
     on('fs.exists', () => ({ value: false }))
     on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -215,11 +202,11 @@ describe('usage bar in the footer', () => {
     await clock.settle()
     const ui = await $.ui.mount({ ...FOOTER, surface: 'desktop' })
     expect(await ui.find({ key: 'usage' })).toBeUndefined()
-    saved = DEFAULTS
+    saved = { enabled: true }
     await clock.advance(60_000)
     await clock.settle()
     expect((await ui.find({ key: 'usage' }))?.text).toContain('แชท')
-    saved = { ...DEFAULTS, bar: false }
+    saved = { enabled: false }
     await clock.advance(60_000)
     await clock.settle()
     expect(await ui.find({ key: 'usage' })).toBeUndefined()

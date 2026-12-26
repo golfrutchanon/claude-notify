@@ -1,6 +1,5 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
 import { filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, loadingText, marksOf, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
@@ -45,13 +44,6 @@ describe('handoff logic', () => {
     expect(firstMessage('  สรุป ', undefined)).not.toContain('ไฟล์เก็บไว้')
   })
 
-  test('คำสั่ง /cv-noti handoff และค่าที่เก็บจากเวอร์ชันเก่า', async () => {
-    expect(parseCommand('handoff')).toEqual({ kind: 'handoff' })
-    expect(parseCommand('ส่งต่อ ปิด')).toEqual({ kind: 'handoff', value: false })
-    expect(parseCommand('handoff now')).toEqual({ kind: 'handoffNow' })
-    expect(apply(DEFAULTS, { kind: 'handoff' }).handoff).toBe(true)
-    expect(settingsOf({ enabled: false, bar: false }).handoff).toBe(true)
-  })
 })
 
 describe('handoff in the chat', () => {
@@ -211,7 +203,7 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('โหลดมอสใหม่ตอนแชทเกิน 70% อยู่แล้ว: แถบขึ้นเอง · ปิดส่งต่องานไว้ต้องไม่ขึ้น', async ($, on) => {
+  test('โหลดมอสใหม่ตอนแชทเกิน 70% อยู่แล้ว: แถบขึ้นเอง · ปิดมอสแล้วแถบหายทันทีและไม่กลับมา', async ($, on) => {
     const c = await chat($, on)
     c.state.percent = 78
     c.state.tokens = 156_000
@@ -221,7 +213,8 @@ describe('handoff in the chat', () => {
     }
     await reload()
     expect(await c.band()).toContain('78%')
-    await $.command.run({ command: 'cv-noti', args: 'handoff off', ...RUN })
+    await $.command.run({ command: 'cv-noti', args: 'off', ...RUN })
+    expect(await c.band()).toBeUndefined()
     await reload()
     expect(await c.band()).toBeUndefined()
     await c.ui.unmount()
@@ -330,19 +323,54 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
-  test('ปิดไว้ หรือเป็น Agent ย่อย → ไม่ทำอะไร · สั่ง now ได้ทุก %', async ($, on) => {
+  test('ปิดมอสไว้ หรือเป็น Agent ย่อย → ไม่ทำอะไร', async ($, on) => {
     const c = await chat($, on)
     await c.turn(95, { agentId: 'sub' })
     expect(c.log.forks).toBe(0)
-    await $.command.run({ command: 'cv-noti', args: 'handoff off', ...RUN })
+    await $.command.run({ command: 'cv-noti', args: 'off', ...RUN })
     await c.turn(95)
     expect(c.log.forks).toBe(0)
-    c.state.percent = 30
-    await $.command.run({ command: 'cv-noti', args: 'handoff now', ...RUN })
+    expect(await c.band()).toBeUndefined()
+    await c.ui.unmount()
+  })
+
+  test('/cv-noti handoff ส่งต่องานจนจบได้ทุก % ไม่ต้องกดปุ่ม และสรุปครั้งเดียว', async ($, on) => {
+    const c = await chat($, on)
+    await c.turn(30)
+    const said = await $.command.run({ command: 'cv-noti', args: 'handoff', ...RUN })
+    expect(said.text).toContain('แชทใหม่')
+    // เห็นทันทีว่ากำลังทำ
+    expect(await c.band()).toContain('ไม่ต้องกดหรือพิมพ์อะไร')
+    // พิมพ์ซ้ำระหว่างทำ: ไม่เริ่มซ้อน
+    expect((await $.command.run({ command: 'cv-noti', args: 'handoff', ...RUN })).text).toContain('กำลังส่งต่องานอยู่แล้ว')
     await c.clock.advance(400)
     await c.clock.settle()
-    expect(await c.band()).toContain('30%')
+    expect(c.log.forks).toBe(1)
+    expect(c.log.did[0]).toBe('/clear')
+    expect(c.log.did[1]).toContain('1. รันเทสต์')
+    expect(c.log.did.length).toBe(2)
+    expect(await c.band()).toBeUndefined()
+    await c.ui.unmount()
+  })
+
+  test('/cv-noti handoff สรุปไม่ได้ หรือ Claude ยังทำงานอยู่ → ไม่ล้างแชท และไม่ทิ้งแถบค้าง', async ($, on) => {
+    const c = await chat($, on, { reply: undefined })
+    const go = async () => {
+      await $.command.run({ command: 'cv-noti', args: 'handoff', ...RUN })
+      await c.clock.advance(400)
+      await c.clock.settle()
+    }
+    await c.turn(30)
+    await go()
+    expect(c.log.toasts.join()).toContain('ยังไม่ล้างแชท')
+    expect(await c.band()).toBeUndefined()
+    c.state.reply = SUMMARY
+    c.state.status = 'busy'
+    const forks = c.log.forks
+    await go()
+    expect(c.log.forks).toBe(forks)
     expect(c.log.did).toEqual([])
+    expect(await c.band()).toBeUndefined()
     await c.ui.unmount()
   })
 
@@ -392,13 +420,12 @@ describe('handoff in the chat', () => {
   test('กดล้างแชทระหว่างที่กำลังเขียนสรุปอยู่ → รอสรุปนั้น ไม่ใช่บอกว่าล้มเหลว', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)
-    // คุยต่อ 1 รอบ สรุปเก่าหมดอายุ แล้วสั่งสรุปใหม่ค้างไว้
-    await c.turn(91)
+    // คุยต่อจนถึงจุดเก็บสรุปรอบถัดไป แล้วสรุปเบื้องหลังค้างอยู่
     let finish = () => {}
     c.state.onFork = () => new Promise<void>(r => { finish = r })
-    await $.command.run({ command: 'cv-noti', args: 'handoff now', ...RUN })
-    await c.clock.advance(400)
+    await c.turn(95)
     const before = c.log.forks
+    expect(before).toBe(2)
     // ระหว่างล้างแชท ปุ่มต้องไม่โผล่กลับมาให้กดซ้ำ
     let during: string | undefined
     c.state.onClear = async () => { during = await c.band() }
