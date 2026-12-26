@@ -196,6 +196,37 @@ describe('handoff in the chat', () => {
     await c.ui.unmount()
   })
 
+  test('ถึง 70% กลางรอบ: แถบขึ้นเลยไม่รอตอบจบ และยังไม่เสียโควตาสรุป', async ($, on) => {
+    const c = await chat($, on)
+    await $.turn.start({ turnId: 'long' } as never)
+    c.state.percent = 69
+    c.state.tokens = 138_000
+    await c.clock.advance(1000)
+    expect(await c.band()).toBeUndefined()
+    c.state.percent = 71
+    c.state.tokens = 142_000
+    await c.clock.advance(1000)
+    expect(await c.band()).toContain('71%')
+    expect(c.log.forks).toBe(0)
+    await c.ui.unmount()
+  })
+
+  test('โหลดมอสใหม่ตอนแชทเกิน 70% อยู่แล้ว: แถบขึ้นเอง · ปิดส่งต่องานไว้ต้องไม่ขึ้น', async ($, on) => {
+    const c = await chat($, on)
+    c.state.percent = 78
+    c.state.tokens = 156_000
+    const reload = async () => {
+      await $.session.start({ surface: 'desktop', isInteractive: true, cwd: '/w' } as never)
+      await c.clock.settle()
+    }
+    await reload()
+    expect(await c.band()).toContain('78%')
+    await $.command.run({ command: 'cv-noti', args: 'handoff off', ...RUN })
+    await reload()
+    expect(await c.band()).toBeUndefined()
+    await c.ui.unmount()
+  })
+
   test('คุยไปแล้วสรุปเก่า: กดล้างแชทต้องสรุปใหม่ก่อน', async ($, on) => {
     const c = await chat($, on)
     await c.turn(90)

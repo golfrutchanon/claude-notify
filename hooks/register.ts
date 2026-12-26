@@ -67,13 +67,19 @@ async function paintBar($: EngineInterface): Promise<void> {
 async function refreshBar($: EngineInterface): Promise<void> {
   try {
     const asked = await read($, offer)
-    if (settings.bar || asked) {
+    if (settings.bar || settings.handoff || asked) {
       const u = await $.session.usage({ breakdown: 'summary' })
       usage = { contextPercent: contextPercent(u.context), rateLimits: u.rateLimits }
       // แถบล้างแชทค้างอยู่: ให้ % ตรงกับแถบล่างเสมอ · แชทถูกย่อแล้วก็หายไปเอง
       const percent = Math.round(usage.contextPercent ?? 0)
       if (asked?.stage === 'offer' && isCompacted(percent, asked.percent)) await resetHandoff($)
-      else if (percent > 0) await update($, offer, o => (o?.stage === 'offer' ? { ...o, percent } : o))
+      else if (percent > 0) {
+        // ถึงจุดแล้วขึ้นแถบเลย ไม่รอ Claude ตอบจบ: รอบยาวๆ แอปอาจย่อแชทไปก่อน และหลัง reload ไม่มีรอบให้จบ
+        // ไม่มี tokens = เพิ่งย่อหรือล้างแชท ตัวเลขยังเป็นค่าประมาณ ห้ามขึ้นแถบจากค่านี้
+        const isDue = settings.handoff && u.context.tokens !== undefined && percent >= marksOf(u.context).offer
+        await update($, offer, o =>
+          o?.stage === 'offer' ? { ...o, percent } : o === null && isDue ? { stage: 'offer' as const, percent, hasBackground } : o)
+      }
     }
   } catch {
     // อ่านไม่ได้ ใช้ค่าเดิม
