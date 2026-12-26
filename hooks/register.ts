@@ -24,7 +24,7 @@ import {
   apply, isOn, openedText, parseCommand, settingsOf, statusText, windowsPlayCommand,
 } from './logic.ts'
 import type { Part, Settings, Tone } from './logic.ts'
-import { GIT_COMMANDS, filesSection, firstMessage, gitSection, handoffPath, handoffPrompt, isCompacted, isComplete, isSkipped, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
+import { GIT_COMMANDS, LOADING_MS, filesSection, firstMessage, gitSection, handoffPath, handoffPrompt, isCompacted, isComplete, isSkipped, loadingText, marksOf, shouldWrite, type WorkFile } from './handoff.ts'
 import { buildClips, fromBase64 } from './sound.ts'
 import type { Clip } from './sound.ts'
 import { BAR, CELLS, COLOR, contextPercent, meters } from './usage.ts'
@@ -87,6 +87,8 @@ async function refreshBar($: EngineInterface): Promise<void> {
 type Offer = { stage: 'offer' | 'working'; percent: number; hasBackground: boolean }
 /** แถบเหนือช่องพิมพ์ */
 const offer = atom({ plugin: 'copvang-notify', key: 'handoff' } as const, null)
+/** จังหวะของช่องที่วิ่งระหว่างสรุป · เดินเฉพาะตอนกำลังสรุป */
+const frame = atom({ plugin: 'copvang-notify', key: 'frame' } as const, 0)
 /** สรุปล่าสุดของแชทนี้ · ว่าง = ยังไม่มี หรือคุยต่อไปแล้วจนสรุปเก่า */
 let summary: { text: string; path: string | undefined } | undefined
 let savedAt = 0
@@ -266,6 +268,7 @@ async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void>
   const turn = turns
   let message: string | undefined
   let isCleared = false
+  const loading = $.clock.every(LOADING_MS, () => void update($, frame, n => n + 1).catch(quiet))
   try {
     if (await isBusy($)) return
     const previous = await readSummaryFile($)
@@ -293,6 +296,8 @@ async function clearAndContinue($: EngineInterface, asked: Offer): Promise<void>
       else $.ui.log(`⚠️ ล้างแชทแล้วแต่ส่งสรุปเข้าแชทใหม่ไม่ได้ คัดลอกข้อความนี้ไปส่งเอง\n\n${message}`)
     } else $.ui.toast('⚠️ ล้างแชทไม่สำเร็จ แชทเดิมยังอยู่ครบ')
   } finally {
+    loading.cancel()
+    await update($, frame, () => 0).catch(quiet)
     // ยังไม่ได้ล้างแชท: แถบอยู่ต่อให้กดใหม่ได้
     await update($, offer, () => (isCleared ? null : asked)).catch(quiet)
   }
@@ -570,7 +575,23 @@ export const register: Register = on => {
     const o = await read($, offer)
     if (o === null || e.props.hasSurvey) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e)
-    if (o.stage === 'working') return Box({ key: 'handoff', children: Text({ children: '📝 กำลังสรุปงานแล้วล้างแชท…' }) })
+    if (o.stage === 'working') {
+      // ผู้ใช้เคยไม่แน่ใจว่าต้องทำอะไรต่อ: ตัวใหญ่ อยู่กลาง มีช่องวิ่ง และบอกว่าแค่รอ
+      return Box({
+        key: 'handoff',
+        flexDirection: 'column',
+        alignItems: 'center',
+        width: '100%',
+        gap: 'sm',
+        paddingY: 'md',
+        children: [
+          Text({ size: 'title', weight: 'bold', color: 'text', children: '📝 กำลังสรุปงาน…' }),
+          Text({ size: 'title', weight: 'bold', color: 'text', children: loadingText(await read($, frame)) }),
+          Text({ size: 'heading', weight: 'semibold', color: 'text', children: 'รอสักครู่ ไม่ต้องกดหรือพิมพ์อะไร' }),
+          Text({ color: 'text', children: 'เสร็จแล้วจะล้างแชท และเริ่มแชทใหม่ทำงานต่อให้เอง' }),
+        ],
+      })
+    }
     return Box({
       key: 'handoff',
       flexDirection: 'row',

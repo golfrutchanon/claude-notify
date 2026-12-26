@@ -30,6 +30,14 @@ export function shouldWrite(percent: number, savedAt: number, marks: Marks): boo
   return percent >= marks.write && (savedAt === 0 || percent >= savedAt + WRITE_EVERY)
 }
 
+/** ช่องสี่เหลี่ยมที่วิ่งระหว่างสรุป: ขาวเปลี่ยนเป็นดำทีละช่อง เต็มแล้วเริ่มใหม่ · ไม่ใช่ % เพราะไม่มีใครบอกได้ว่าสรุปถึงไหนแล้ว */
+export const LOADING_CELLS = 5
+export const LOADING_MS = 300
+export function loadingText(frame: number): string {
+  const lit = (frame % LOADING_CELLS) + 1
+  return [...'■'.repeat(lit), ...'□'.repeat(LOADING_CELLS - lit)].join(' ')
+}
+
 /** % ลดเกินนี้ = แชทถูกย่อไปแล้ว (แชทเดิมมีแต่โตขึ้น) */
 export const isCompacted = (percent: number, before: number): boolean => percent < before - MARGIN
 

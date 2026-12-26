@@ -6,6 +6,8 @@ declare module 'claude-code' {
       meters: { name: string; percent: number; lit: number; level: 'normal' | 'warning' | 'critical'; reset?: string }[]
       /** null = ไม่ขึ้นแถบ · offer = รอผู้ใช้เลือก · working = กำลังสรุปแล้วล้างแชท */
       handoff: { stage: 'offer' | 'working'; percent: number; hasBackground: boolean } | null
+      /** จังหวะของช่องสี่เหลี่ยมที่วิ่งระหว่างสรุปงาน */
+      frame: number
     }
   }
 }

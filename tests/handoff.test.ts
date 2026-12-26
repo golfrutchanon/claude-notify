@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import { DEFAULTS, apply, parseCommand, settingsOf } from '../hooks/logic.ts'
-import { filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, marksOf, shouldWrite } from '../hooks/handoff.ts'
+import { filesSection, firstMessage, gitSection, handoffPath, isCompacted, isComplete, loadingText, marksOf, shouldWrite } from '../hooks/handoff.ts'
 
 const NOW = Date.parse('2026-12-22T10:00:00Z')
 const RUN = { origin: { kind: 'composer' as const }, presentation: { isFullscreen: false, columns: 100 } }
@@ -30,6 +30,10 @@ describe('handoff logic', () => {
     // ปิดการย่อเอง หรือไม่รู้จุดย่อ
     expect(at(1_000_000)).toEqual({ write: 80, offer: 70 })
     expect(marksOf({ window: 200_000 })).toEqual({ write: 80, offer: 70 })
+  })
+
+  test('ช่องที่วิ่งระหว่างสรุปมี 5 ช่องเสมอ', async () => {
+    expect([0, 2, 4, 5].map(loadingText)).toEqual(['■ □ □ □ □', '■ ■ ■ □ □', '■ ■ ■ ■ ■', '■ □ □ □ □'])
   })
 
   test('ไฟล์อยู่นอกโปรเจกต์ แยกตามแชท ใช้ได้ทั้ง Mac และ Windows', async () => {
@@ -370,6 +374,15 @@ describe('handoff in the chat', () => {
     await c.ui.press({ key: 'handoff-go' })
     await c.clock.advance(100)
     expect(c.log.did).toEqual([])
+    // ระหว่างรอ: บอกว่าไม่ต้องทำอะไร และช่องวิ่งไปเรื่อยๆ จนเต็มแล้วเริ่มใหม่
+    expect(await c.band()).toContain('ไม่ต้องกดหรือพิมพ์อะไร')
+    expect(await c.band()).toContain('■ □ □ □ □')
+    await c.clock.advance(300)
+    expect(await c.band()).toContain('■ ■ □ □ □')
+    await c.clock.advance(900)
+    expect(await c.band()).toContain('■ ■ ■ ■ ■')
+    await c.clock.advance(300)
+    expect(await c.band()).toContain('■ □ □ □ □')
     finish()
     await c.clock.settle()
     expect(c.log.forks).toBe(before)
